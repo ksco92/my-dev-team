@@ -995,6 +995,27 @@ await test("default ask mode fails closed without UI on run_agent(claude/agy) an
     ["claude", "exec 3<<< claude; BASH_ENV=/dev/fd/3 bash -c true"],
     ["claude", "ENV=/dev/fd/0 sh -i -c true <<< claude"],
     ["claude", "ENV=/dev/fd/0 dash -i -c true <<EOF\nclaude\nEOF"],
+    ["claude", '{ echo "$(sh)"; } <<EOF\nclaude\nEOF'],
+    ["claude", '( echo "$(sh)" ) <<EOF\nclaude\nEOF'],
+    ["claude", 'exec 3<<EOF\nclaude\nEOF\necho "$(sh /dev/fd/3)"'],
+    ["claude", 'exec 0<<EOF\nclaude\nEOF\necho "$(sh)"'],
+    ["claude", 'exec <<< "claude -p hi"; echo "$(bash)"'],
+    ["claude", 'exec 3<<< "claude -p hi"; echo "$(source /dev/fd/3)"'],
+    ["claude", "BASH_ENV=/dev/fd/3 bash -c 'bash -c true 3<<<claude'"],
+    ["claude", "export BASH_ENV=/dev/fd/0; echo \"$(bash -c true <<< 'claude -p hi')\""],
+    ["claude", "export BASH_ENV=/dev/fd/3; sh -c 'bash -c true 3<<<claude'"],
+    ["claude", "export ENV=/dev/fd/3; sh -c 'sh -i -c true 3<<<claude'"],
+    ["claude", 'case "$x" in\n  $(claude -p hi)) echo ok;;\nesac'],
+    ["claude", "coproc job { claude -p hi; }"],
+    ["claude", "coproc job while claude -p hi; do break; done"],
+    ["claude", "env -C /dev/fd sh 0 <<EOF\nclaude\nEOF"],
+    ["claude", "cd /dev/fd && sh 0 <<EOF\nclaude\nEOF"],
+    ["claude", "cd /dev/fd && . ./0 <<EOF\nclaude\nEOF"],
+    ["claude", "PATH=/dev/fd:$PATH . 3 3<<<claude"],
+    ["claude", "cd /dev && BASH_ENV=fd/3 3<<<claude bash -c true"],
+    ["claude", "trap claude EXIT"],
+    ["claude", 'trap "claude" 0'],
+    ["claude", 'trap -- "claude -p hi" EXIT'],
   ];
   for (const [cli, cmd] of cloudBashCommands) {
     const res = await gatedToolCall({ toolName: "bash", input: { command: cmd } }, noUiCtx);
@@ -1101,6 +1122,16 @@ await test("benign bash commands and heredocs pass without prompting in both ask
     'case "claude" in a|claude) echo ok;; esac',
     "BASH_ENV=/etc/profile bash -c true <<< claude",
     "export BASH_ENV=/dev/fd/0; cat <<< claude",
+    'case "$x" in\n  claude) echo ok;;\nesac',
+    'case "$x" in a) echo 1;; claude) echo ok;; esac',
+    'case "$x" in a) echo 1;; (claude) echo ok;; esac',
+    'case "$x" in a) echo 1;; claude|agy) echo ok;; esac',
+    "{ echo hi; }",
+    "echo {a,b}",
+    "trap - EXIT",
+    "trap -p",
+    "trap -l",
+    'trap "" EXIT',
   ];
   for (const mode of ["ask", "off"]) {
     const { handlers } = createHarness(undefined, mode);
@@ -1398,6 +1429,10 @@ await test("bash detector fails closed on unclosed and cross-shell-ambiguous she
     'dash -c "cat <<$\'EOF\'\n\\$EOF\nclaude -p hi\nEOF"',
     'echo "${x:-$\'}"\'}" ; claude -p hi #\'',
     'echo "${x:-\'}"\'}" ; claude -p hi #\'',
+    "{claude,-p} hi",
+    "{agy,--print} hi",
+    "{sh,-c} claude",
+    "env {claude,-p} hi",
   ];
   const uiApprove = makeConfirmCtx(async () => true);
   for (const cmd of ambiguousCommands) {

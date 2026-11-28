@@ -36,6 +36,7 @@ const SHELL_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([
 ]);
 const CMD_POS_KEYWORDS: ReadonlySet<string> = new Set([...SHELL_PREFIX_KEYWORDS, "time"]);
 const COMPOUND_CLOSERS: ReadonlySet<string> = new Set(["}", "fi", "done", "esac"]);
+const COPROC_COMPOUND_OPENERS: ReadonlySet<string> = new Set(["{", "if", "while", "until", "for", "select", "case", "("]);
 const SHELL_BINARIES: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh"]);
 const SHELL_LONG_ARG_FLAGS: ReadonlySet<string> = new Set(["--rcfile", "--init-file"]);
 
@@ -353,16 +354,9 @@ function unquoteWord(raw: string, heredocCtx?: ParseContext): string {
         inDouble = true;
         i = next + 1;
       }
-    } else if (ch === '"') {
-      inDouble = true;
-      i += 1;
-    } else if (ch === "\\" && i + 1 < raw.length) {
-      out += raw[i + 1];
-      i += 2;
-    } else {
-      out += ch;
-      i += 1;
-    }
+    } else if (ch === '"') { inDouble = true; i += 1; }
+    else if (ch === "\\" && i + 1 < raw.length) { out += raw[i + 1]; i += 2; }
+    else { out += ch; i += 1; }
   }
   return out;
 }
@@ -452,23 +446,14 @@ function skipArithExpr(secondOpenIdx: number, ctx: ParseContext, nestedDepth: nu
     const step = stepQuotedOrSubst(i, inDouble, inDouble, ctx, nestedDepth);
     if (step) { inDouble = step.inDouble; i = step.end; continue; }
     const ch = input[i];
-    if (ch === "'") {
-      ctx.ambiguous = true;
-      i += 1;
-    } else if (ch === '"') {
-      inDouble = true;
-      i += 1;
-    } else if (ch === "(") {
-      parenDepth += 1;
-      i += 1;
-    } else if (ch === ")") {
+    if (ch === "'") { ctx.ambiguous = true; i += 1; }
+    else if (ch === '"') { inDouble = true; i += 1; }
+    else if (ch === "(") { parenDepth += 1; i += 1; }
+    else if (ch === ")") {
       if (parenDepth > 0) { parenDepth -= 1; i += 1; continue; }
       const next = nextNonContIdx(input, i + 1);
-      if (input[next] === ")") return { closed: true, closeStart: i, end: next + 1 };
-      return { closed: false, closeStart: i, end: i };
-    } else {
-      i += 1;
-    }
+      return input[next] === ")" ? { closed: true, closeStart: i, end: next + 1 } : { closed: false, closeStart: i, end: i };
+    } else i += 1;
   }
   ctx.ambiguous = true;
   return { closed: false, closeStart: i, end: i };
@@ -523,16 +508,9 @@ function skipParamExpansion(openBraceIdx: number, outerDouble: boolean, ctx: Par
     if (ch === "'") {
       if (outerDouble) { inSingle = !inSingle; i += 1; }
       else i = skipSingleQuoted(input, i, ctx);
-    } else if (ch === '"') {
-      if (outerDouble && inSingle) ctx.ambiguous = true;
-      inDouble = true;
-      i += 1;
-    } else if (ch === "}") {
-      if (outerDouble && inSingle) ctx.ambiguous = true;
-      return i + 1;
-    } else {
-      i += 1;
-    }
+    } else if (ch === '"') { if (outerDouble && inSingle) ctx.ambiguous = true; inDouble = true; i += 1; }
+    else if (ch === "}") { if (outerDouble && inSingle) ctx.ambiguous = true; return i + 1; }
+    else i += 1;
   }
   ctx.ambiguous = true;
   return i;
@@ -721,16 +699,10 @@ function readShellWord(start: number, ctx: ParseContext): { raw: string; end: nu
       const sub = readCommandSubst(i + 1, ctx);
       ctx.substitutions?.push(sub.content);
       i = sub.end;
-    } else if (ch === "'") {
-      i = skipSingleQuoted(input, i, ctx);
-    } else if (ch === '"') {
-      inDouble = true;
-      i += 1;
-    } else if (/[ \t\r\n;|&()<>]/.test(ch)) {
-      break;
-    } else {
-      i += 1;
-    }
+    } else if (ch === "'") i = skipSingleQuoted(input, i, ctx);
+    else if (ch === '"') { inDouble = true; i += 1; }
+    else if (/[ \t\r\n;|&()<>]/.test(ch)) break;
+    else i += 1;
   }
   if (inDouble) ctx.ambiguous = true;
   return { raw: input.slice(start, i), end: i };
@@ -744,22 +716,14 @@ function processUnquotedHeredoc(body: string, parentCtx: ParseContext): string {
     const cont = lineContinuationLen(body, i);
     if (cont > 0) { i += cont; continue; }
     const ch = body[i];
-    if (ch === "\\" && i + 1 < body.length && "$`\\".includes(body[i + 1])) {
-      out += body[i + 1];
-      i += 2;
-    } else if (ch === "$") {
-      const end = stepDollar(i, true, bodyCtx, 0).end;
-      out += body.slice(i, end);
-      i = end;
-    } else if (ch === "`") {
+    if (ch === "\\" && i + 1 < body.length && "$`\\".includes(body[i + 1])) { out += body[i + 1]; i += 2; }
+    else if (ch === "$") { const end = stepDollar(i, true, bodyCtx, 0).end; out += body.slice(i, end); i = end; }
+    else if (ch === "`") {
       const sub = readBacktick(i, false, bodyCtx);
       bodyCtx.substitutions?.push(sub.content);
       out += body.slice(i, sub.end);
       i = sub.end;
-    } else {
-      out += ch;
-      i += 1;
-    }
+    } else { out += ch; i += 1; }
   }
   if (bodyCtx.depthExceeded) parentCtx.depthExceeded = true;
   if (bodyCtx.ambiguous) parentCtx.ambiguous = true;
@@ -849,7 +813,7 @@ function tokenizeShell(input: string, arithMode: ArithMode): TokenizedShell {
     }
     const word = readShellWord(i, ctx);
     if (word.raw) {
-      current.words.push(word.raw);
+      if (!isInCasePattern(tracker)) current.words.push(word.raw);
       const clean = stripLineContinuations(word.raw);
       advanceCaseWord(tracker, /['"\\$`]/.test(clean) ? "" : clean, true);
     }
@@ -912,6 +876,7 @@ function splitEnvSplitString(str: string): string[] {
 
 interface InspectContext {
   depth: number;
+  arithMode?: ArithMode;
   inheritedStdin?: string[];
   hasFdStartupEnv: boolean;
 }
@@ -919,6 +884,27 @@ interface InspectContext {
 function isFdStartupEnvAssign(word: string): boolean {
   const m = /^(?:BASH_ENV|ENV)\+?=(.*)$/.exec(word);
   return Boolean(m && isStdinOrFdPath(m[1]));
+}
+
+function hasUnquotedBraceExpansion(raw: string): boolean {
+  let inDouble = false;
+  let braceDepth = 0;
+  const hasExp: boolean[] = [];
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === "\\" && i + 1 < raw.length) { i += 2; continue; }
+    if (inDouble) { if (ch === '"') inDouble = false; i += 1; continue; }
+    if (ch === "'") { i = skipSingleQuoted(raw, i); continue; }
+    if (ch === '"') { inDouble = true; i += 1; continue; }
+    if (ch === "$" && raw[i + 1] === "'") { i = skipAnsiCSingleQuoted(raw, i + 1); continue; }
+    if (ch === "$" && raw[i + 1] === "{") { i = skipParamExpansion(i + 1, false, { input: raw, depthExceeded: false, ambiguous: false }, 0); continue; }
+    if (ch === "{") { braceDepth += 1; hasExp.push(false); }
+    else if (ch === "}" && braceDepth > 0) { braceDepth -= 1; if (hasExp.pop()) return true; }
+    else if (braceDepth > 0 && (ch === "," || (ch === "." && raw[i + 1] === "."))) hasExp[braceDepth - 1] = true;
+    i += 1;
+  }
+  return false;
 }
 
 function runScriptFlag(
@@ -942,7 +928,9 @@ function runScriptFlag(
     if (script) deferredScripts.push(script);
     return { detected: null, done: false };
   }
-  const detected = script ? inspectShellScript(script, state.depth + 1, "arith", segment.stdinScripts) : null;
+  const detected = script
+    ? inspectShellScript(script, { depth: state.depth + 1, inheritedStdin: segment.stdinScripts, hasFdStartupEnv: state.hasFdStartupEnv })
+    : null;
   return { detected, done: Boolean(detected) };
 }
 
@@ -1024,17 +1012,33 @@ function unwrapCommandBuiltin(segment: CommandSegment, start: number): number | 
 }
 
 function isStdinOrFdPath(rawPath: string): boolean {
+  if (!rawPath) return false;
   if (rawPath === "-") return true;
-  if (!rawPath.startsWith("/")) return false;
-  return /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/(?:self|\d+)\/fd\/\d+)$/.test(posix.normalize(rawPath));
+  return /^(?:\/?(?:(?:dev\/|proc\/(?:self|\d+)\/)?fd\/\d+|(?:dev\/)?stdin)|\d+)$/.test(posix.normalize(rawPath));
 }
 
-function inspectScripts(scripts: string[], depth: number, arithMode: ArithMode = "arith", inheritedStdin?: string[]): CloudDetection {
+function inspectScripts(scripts: string[], state: InspectContext): CloudDetection {
   for (const script of scripts) {
-    const hit = inspectShellScript(script, depth, arithMode, inheritedStdin);
+    const hit = inspectShellScript(script, state);
     if (hit) return hit;
   }
   return null;
+}
+
+function inspectTrapBuiltin(segment: CommandSegment, start: number, state: InspectContext): CloudDetection {
+  const { words, preUnquoted } = segment;
+  let j = start;
+  while (j < words.length) {
+    const w = decodeWord(words[j], preUnquoted);
+    if (w === "--") { j += 1; break; }
+    if (!w.startsWith("-") || w.length <= 1) break;
+    if (/[lp]/.test(w.slice(1))) return null;
+    j += 1;
+  }
+  if (j + 1 >= words.length) return null;
+  const action = decodeWord(words[j], preUnquoted);
+  if (!action || action === "-" || /^\d+$/.test(action)) return null;
+  return inspectShellScript(action, { depth: state.depth + 1, inheritedStdin: segment.stdinScripts, hasFdStartupEnv: state.hasFdStartupEnv });
 }
 
 function inspectShellInvocation(shellName: string, segment: CommandSegment, start: number, state: InspectContext): CloudDetection {
@@ -1084,13 +1088,14 @@ function inspectShellInvocation(shellName: string, segment: CommandSegment, star
     i += 1 + extraArgs;
   }
   if (hasDashN) return null;
+  const childState: InspectContext = { depth: state.depth + 1, arithMode: childArith, hasFdStartupEnv: state.hasFdStartupEnv };
   if (hasDashC && i < words.length) {
-    const hit = inspectShellScript(decodeWord(words[i], preUnquoted), state.depth + 1, childArith, stdinScripts);
+    const hit = inspectShellScript(decodeWord(words[i], preUnquoted), { ...childState, inheritedStdin: stdinScripts });
     if (hit) return hit;
   }
   const readsStdin =
     hasFdRcfile || state.hasFdStartupEnv || (!hasDashC && (i >= words.length || hasDashS || isStdinOrFdPath(decodeWord(words[i], preUnquoted))));
-  return readsStdin ? inspectScripts(stdinScripts, state.depth + 1, childArith) : null;
+  return readsStdin ? inspectScripts(stdinScripts, childState) : null;
 }
 
 function inspectPkgManagerExec(
@@ -1102,7 +1107,7 @@ function inspectPkgManagerExec(
   const sub = pre.nextIdx < segment.words.length ? decodeWord(segment.words[pre.nextIdx], segment.preUnquoted) : "";
   const isExec = isNpm ? sub === "exec" || sub === "x" : sub === "exec" || sub === "dlx";
   if (!isExec) return { nextIdx: null };
-  const preHit = inspectScripts(preScripts, state.depth + 1, "arith", segment.stdinScripts);
+  const preHit = inspectScripts(preScripts, { depth: state.depth + 1, inheritedStdin: segment.stdinScripts, hasFdStartupEnv: state.hasFdStartupEnv });
   if (preHit) return { detected: preHit, nextIdx: null };
   const res = unwrapWrapper(segment, pre.nextIdx + 1, NPX_SPEC, state);
   return { detected: res.detected, nextIdx: res.nextIdx };
@@ -1120,17 +1125,21 @@ function inspectCommandSegment(segment: CommandSegment, state: InspectContext): 
       i += 1;
       continue;
     }
-    if (!preUnquoted && stripLineContinuations(raw) === "function" && i + 1 < words.length) { i += 2; continue; }
-    if (!preUnquoted && SHELL_PREFIX_KEYWORDS.has(stripLineContinuations(raw))) { i += 1; continue; }
+    const cleanRaw = preUnquoted ? "" : stripLineContinuations(raw);
+    if (cleanRaw === "function" && i + 1 < words.length) { i += 2; continue; }
+    if (cleanRaw === "coproc" && i + 2 < words.length && COPROC_COMPOUND_OPENERS.has(unquoteWord(words[i + 2]))) { i += 2; continue; }
+    if (cleanRaw && SHELL_PREFIX_KEYWORDS.has(cleanRaw)) { i += 1; continue; }
+    if (!preUnquoted && hasUnquotedBraceExpansion(raw)) return { kind: "ambiguous" };
     if (unquoted === "." || unquoted === "source") {
       const next = i + 1;
       const argIdx = next < words.length && decodeWord(words[next], preUnquoted) === "--" ? next + 1 : next;
       if (argIdx >= words.length || !isStdinOrFdPath(decodeWord(words[argIdx], preUnquoted))) return null;
-      return inspectScripts(segment.stdinScripts, segState.depth + 1);
+      return inspectScripts(segment.stdinScripts, { depth: segState.depth + 1, hasFdStartupEnv: segState.hasFdStartupEnv });
     }
     const slash = unquoted.lastIndexOf("/");
     const base = (slash >= 0 ? unquoted.slice(slash + 1) : unquoted).toLowerCase();
     if (base === "claude" || base === "agy") return { kind: "cli", cli: base };
+    if (base === "trap") return inspectTrapBuiltin(segment, i + 1, segState);
     if (base === "export" || base === "declare" || base === "typeset") {
       for (let j = i + 1; j < words.length; j += 1) {
         if (isFdStartupEnvAssign(decodeWord(words[j], preUnquoted))) state.hasFdStartupEnv = true;
@@ -1163,24 +1172,24 @@ function inspectCommandSegment(segment: CommandSegment, state: InspectContext): 
   return null;
 }
 
-function inspectShellScript(
-  command: string, depth: number, arithMode: ArithMode = "arith", inheritedStdin?: string[],
-): CloudDetection {
-  if (depth > MAX_SHELL_PARSE_DEPTH) return { kind: "depth-exceeded" };
+function inspectShellScript(command: string, opts: InspectContext): CloudDetection {
+  if (opts.depth > MAX_SHELL_PARSE_DEPTH) return { kind: "depth-exceeded" };
   if (!command.trim()) return null;
+  const arithMode = opts.arithMode ?? "arith";
   const { segments, substitutions, compoundStdinScripts, depthExceeded, ambiguous } = tokenizeShell(command, arithMode);
   if (depthExceeded) return { kind: "depth-exceeded" };
-  if (inheritedStdin?.length) compoundStdinScripts.push(...inheritedStdin);
-  const state: InspectContext = { depth, inheritedStdin: compoundStdinScripts, hasFdStartupEnv: false };
+  if (opts.inheritedStdin?.length) compoundStdinScripts.push(...opts.inheritedStdin);
+  const state: InspectContext = { depth: opts.depth, inheritedStdin: compoundStdinScripts, hasFdStartupEnv: opts.hasFdStartupEnv };
   for (const segment of segments) {
     const target =
       compoundStdinScripts.length > 0 ? { ...segment, stdinScripts: [...segment.stdinScripts, ...compoundStdinScripts] } : segment;
     const hit = inspectCommandSegment(target, state);
     if (hit) return hit;
   }
-  return inspectScripts(substitutions, depth + 1, arithMode) ?? (ambiguous ? { kind: "ambiguous" } : null);
+  const subState: InspectContext = { depth: opts.depth + 1, arithMode, inheritedStdin: compoundStdinScripts, hasFdStartupEnv: state.hasFdStartupEnv };
+  return inspectScripts(substitutions, subState) ?? (ambiguous ? { kind: "ambiguous" } : null);
 }
 
 export function detectCloudCliInvocation(command: string): CloudDetection {
-  return inspectShellScript(command, 0);
+  return inspectShellScript(command, { depth: 0, hasFdStartupEnv: false });
 }
