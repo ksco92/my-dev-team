@@ -917,6 +917,35 @@ await test("default ask mode fails closed without UI on run_agent(claude/agy) an
     ["claude", "/usr/bin/time -lo /dev/null claude -p hi"],
     ["claude", "1\\\n0>/dev/null claude -p hi"],
     ["claude", 'echo "$(case a in a|esac) claude -p hi;; esac)"'],
+    ["claude", 'cat <<"EOF\\$"\nbody\nEOF$\nclaude -p hi'],
+    ["claude", 'cat <<"EOF\\`"\nbody\nEOF`\nclaude -p hi'],
+    ["claude", "cat <<$'EOF'\nbody\nEOF\nclaude -p hi"],
+    ["claude", '(bash) <<< "claude -p hi"'],
+    ["claude", '{ bash; } <<< "claude -p hi"'],
+    ["claude", "(sh) <<EOF\nclaude -p hi\nEOF"],
+    ["claude", "{ sh; } <<'EOF'\nclaude -p hi\nEOF"],
+    ["claude", 'if true; then bash; fi <<< "claude -p hi"'],
+    ["claude", "$'claude\\c@foo' -p hi"],
+    ["claude", "claude$'\\c@ignored' -p hi"],
+    ["claude", 'zsh -oerrexit -c "claude -p hi"'],
+    ["claude", 'ksh -oerrexit -c "claude -p hi"'],
+    ["claude", 'zsh -oerr_exit -c "claude -p hi"'],
+    ["claude", 'zsh -oignoreeof -c "claude -p hi"'],
+    ["claude", 'zsh -ono_beep -c "claude -p hi"'],
+    ["claude", 'zsh -n -oexec -c "claude -p hi"'],
+    ["claude", 'zsh -n +onoexec -c "claude -p hi"'],
+    ["claude", 'zsh -n --exec -c "claude -p hi"'],
+    ["claude", "env 1=2 claude -p hi"],
+    ["claude", "env a-b=1 claude -p hi"],
+    ["claude", 'env -S "1=2 claude -p hi"'],
+    ["claude", 'npx --cache /tmp/npx-test -c "claude -p hi"'],
+    ["claude", 'npx --prefix /tmp -c "claude -p hi"'],
+    ["claude", 'npx --userconfig /dev/null -c "claude -p hi"'],
+    ["claude", 'npm exec -c "claude -p hi"'],
+    ["claude", 'npm x -c "claude -p hi"'],
+    ["claude", 'echo "$(case b in (case) echo 1;; b) claude -p hi;; esac)"'],
+    ["claude", 'echo "$(case b in\ncase) echo 1;;\nb) claude -p hi;;\nesac)"'],
+    ["claude", 'echo "$(f() { case x in x) echo ok ;; esac; }; claude -p hi)"'],
   ];
   for (const [cli, cmd] of cloudBashCommands) {
     const res = await gatedToolCall({ toolName: "bash", input: { command: cmd } }, noUiCtx);
@@ -1007,6 +1036,11 @@ await test("benign bash commands and heredocs pass without prompting in both ask
     "bash -n <<'EOF'\nclaude -p hi\nEOF",
     'bash -o noexec -c "claude -p hi"',
     'zsh +o exec -c "claude -p hi"',
+    'zsh --no-exec -c "claude -p hi"',
+    "(cat) <<'EOF'\nclaude -p hi\nEOF",
+    'echo "${x:-\'bar\'}"',
+    "(( 1 << 2 ))",
+    "echo $(( a + b ))",
   ];
   for (const mode of ["ask", "off"]) {
     const { handlers } = createHarness(undefined, mode);
@@ -1279,6 +1313,54 @@ await test("run_agent enforces /cloud off and /cloud once and bash detector fail
   assert.equal(deepParamOff?.block, true);
   assert.ok(deepParamOff.reason.includes("parse depth limit"));
   assert.ok(deepParamOff.reason.includes('cloud mode is "off"'));
+});
+
+await test("bash detector fails closed on unclosed and cross-shell-ambiguous shell syntax", async () => {
+  const { handlers, commands } = createHarness(undefined, "off");
+  const gatedToolCall = handlers.get("tool_call");
+  const cloudCmd = commands.get("cloud");
+  const cmdCtx = { ui: { notify: () => {} } };
+  const ambiguousCommands = [
+    'echo "unclosed',
+    "echo 'unclosed",
+    "echo $'unclosed",
+    "echo `unclosed",
+    "echo $(unclosed",
+    "echo ${unclosed",
+    "(( 1 + 2",
+    "cat <<'EOF'\nhello",
+    'cat <<$"EOF"\nEOF\nclaude -p hi',
+    "(( '\"' )); claude -p hi # \" ))",
+    "(( '))' )); claude -p hi # '",
+    "echo $(( '))' + $(claude -p hi) ))",
+    "echo \"${x:-'\"'}\" ; claude -p hi",
+  ];
+  const uiApprove = makeConfirmCtx(async () => true);
+  for (const cmd of ambiguousCommands) {
+    const offRes = await gatedToolCall({ toolName: "bash", input: { command: cmd } }, uiApprove.ctx);
+    assert.equal(offRes?.block, true, `expected off-mode block for: ${cmd}`);
+    assert.ok(offRes.reason.includes('cloud mode is "off"'), `unexpected off-mode reason for ${cmd}: ${offRes.reason}`);
+  }
+  assert.equal(uiApprove.getCalls(), 0);
+
+  await cloudCmd.handler("ask", cmdCtx);
+  for (const cmd of ambiguousCommands) {
+    const headlessRes = await gatedToolCall({ toolName: "bash", input: { command: cmd } }, { cwd: TEST_REPO, hasUI: false });
+    assert.equal(headlessRes?.block, true, `expected headless ask block for: ${cmd}`);
+    assert.ok(headlessRes.reason.includes("requires interactive approval"), `unexpected headless reason for ${cmd}: ${headlessRes.reason}`);
+  }
+
+  const askDeny = await gatedToolCall({ toolName: "bash", input: { command: 'echo "unclosed' } }, makeConfirmCtx(async () => false).ctx);
+  assert.equal(askDeny?.block, true);
+  assert.ok(askDeny.reason.includes("unclosed or ambiguous shell syntax"));
+  assert.ok(askDeny.reason.includes("denied by user"));
+
+  const askAllow = await gatedToolCall({ toolName: "bash", input: { command: "cat <<'EOF'\nhello" } }, uiApprove.ctx);
+  assert.equal(askAllow, undefined);
+  assert.equal(uiApprove.getCalls(), 1);
+
+  await cloudCmd.handler("on", cmdCtx);
+  assert.equal(await gatedToolCall({ toolName: "bash", input: { command: 'echo "unclosed' } }, { cwd: TEST_REPO, hasUI: false }), undefined);
 });
 
 await test("invalid DEV_TEAM_CLOUD_MODE falls back safely to ask", async () => {

@@ -694,9 +694,15 @@ async function guardBashToolCall(
   const subject =
     detected.kind === "cli"
       ? `dev-team: bash invocation of cloud CLI "${detected.cli}"`
-      : "dev-team: bash command exceeded static shell parse depth limit";
+      : detected.kind === "depth-exceeded"
+        ? "dev-team: bash command exceeded static shell parse depth limit"
+        : "dev-team: bash (unclosed or ambiguous shell syntax)";
   const title =
-    detected.kind === "cli" ? `Allow cloud CLI (${detected.cli}) in bash?` : "Allow deeply nested bash command?";
+    detected.kind === "cli"
+      ? `Allow cloud CLI (${detected.cli}) in bash?`
+      : detected.kind === "depth-exceeded"
+        ? "Allow deeply nested bash command?"
+        : "Allow bash command with unclosed or ambiguous syntax?";
   const denyReason = await authorizeCloudCall(cloudState, ctx, subject, title, snippet);
   return denyReason ? { block: true, reason: denyReason } : undefined;
 }

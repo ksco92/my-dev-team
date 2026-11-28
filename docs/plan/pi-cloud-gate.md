@@ -79,8 +79,13 @@ out to `claude` / `agy` via `bash`. Adding a human-only `/cloud` session toggle 
 - [ ] All covered `bash` cloud-CLI forms (direct, path-prefixed, case variant, wrappers, pipelines,
       command substitutions, `sh -c`) are gated and all benign non-invocation forms (`.claude/`,
       `CLAUDE.md`, quoted strings, `which`/`command -v`, redirection targets, commit messages) pass
-      without prompting. Accepted boundary: dynamic dispatch (`eval`, variable command names `$CMD`,
-      shell aliases/functions, encoded scripts) is not parsed statically, matching `merge-gate.sh`.
+      without prompting. Accepted boundary: `detectCloudCliInvocation` statically inspects POSIX
+      `sh`/`bash` syntax (Pi's `bash` tool shell) and common wrappers, failing closed through
+      `authorizeCloudCall` when static nesting depth is exceeded or when unclosed or
+      cross-shell-ambiguous syntax is encountered. Dynamic shell dispatch (`eval`, variable
+      indirection such as `$CMD`, shell aliases/functions, encoded scripts, arbitrary piped stdout
+      into `sh`) and exotic non-bash shell-dialect quirks or arbitrary unknown wrapper config flags
+      remain outside static parsing, matching `merge-gate.sh`.
 - [ ] `claude plugin validate` (both manifests `--strict`), `shellcheck`, `python3 -m py_compile`,
       `prettier@3.6.2 --check`, full-tree `lesson-lint`, `preflight-scan --scope=diff` and
       `--scope=full`, and all 9 test scripts (including `pi-adapter.test.sh` direct and via a
@@ -110,4 +115,6 @@ out to `claude` / `agy` via `bash`. Adding a human-only `/cloud` session toggle 
 ## Out of Scope
 
 - Changes to external chat-bridge repositories or workstation setup scripts.
-- Static evaluation of arbitrary shell `eval`, variable indirection (`$CMD`), or encoded scripts.
+- Static evaluation of dynamic shell dispatch (`eval`, variable indirection such as `$CMD`, shell
+  aliases/functions, encoded scripts, arbitrary piped stdout into `sh`) and exotic non-bash
+  shell-dialect quirks or arbitrary unknown wrapper config flags.
