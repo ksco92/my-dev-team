@@ -323,45 +323,7 @@ function decodeAnsiCSegment(raw: string, openQuoteIdx: number): { text: string; 
   return { text, end: raw[i] === "'" ? i + 1 : i };
 }
 
-function unquoteHeredocDelim(raw: string, ctx: ParseContext): string {
-  let out = "";
-  let quote: "'" | '"' | null = null;
-  let i = 0;
-  while (i < raw.length) {
-    const ch = raw[i];
-    if (quote === "'") {
-      if (ch === "'") quote = null;
-      else out += ch;
-      i += 1;
-    } else if (quote === '"') {
-      if (ch === '"') { quote = null; i += 1; }
-      else if (ch === "\\" && i + 1 < raw.length && '"\\$`'.includes(raw[i + 1])) { out += raw[i + 1]; i += 2; }
-      else { out += ch; i += 1; }
-    } else if (ch === "$" && raw[i + 1] === "'") {
-      ctx.ambiguous = true;
-      const dec = decodeAnsiCSegment(raw, i + 1);
-      out += dec.text;
-      i = dec.end;
-    } else if (ch === "$" && raw[i + 1] === '"') {
-      ctx.ambiguous = true;
-      out += "$";
-      quote = '"';
-      i += 2;
-    } else if (ch === "'" || ch === '"') {
-      quote = ch;
-      i += 1;
-    } else if (ch === "\\" && i + 1 < raw.length) {
-      out += raw[i + 1];
-      i += 2;
-    } else {
-      out += ch;
-      i += 1;
-    }
-  }
-  return out;
-}
-
-function unquoteWord(raw: string): string {
+function unquoteWord(raw: string, heredocCtx?: ParseContext): string {
   let out = "";
   let inDouble = false;
   let i = 0;
@@ -381,11 +343,16 @@ function unquoteWord(raw: string): string {
       i = end;
     } else if (ch === "$" && (raw[nextNonContIdx(raw, i + 1)] === "'" || raw[nextNonContIdx(raw, i + 1)] === '"')) {
       const next = nextNonContIdx(raw, i + 1);
+      if (heredocCtx) heredocCtx.ambiguous = true;
       if (raw[next] === "'") {
         const dec = decodeAnsiCSegment(raw, next);
         out += dec.text;
         i = dec.end;
-      } else { inDouble = true; i = next + 1; }
+      } else {
+        if (heredocCtx) out += "$";
+        inDouble = true;
+        i = next + 1;
+      }
     } else if (ch === '"') {
       inDouble = true;
       i += 1;
@@ -476,11 +443,7 @@ function stepQuotedOrSubst(
   return null;
 }
 
-function skipArithExpr(
-  secondOpenIdx: number,
-  ctx: ParseContext,
-  nestedDepth: number,
-): { closed: boolean; closeStart: number; end: number } {
+function skipArithExpr(secondOpenIdx: number, ctx: ParseContext, nestedDepth: number): { closed: boolean; closeStart: number; end: number } {
   const { input } = ctx;
   let parenDepth = 0;
   let inDouble = false;
@@ -526,12 +489,7 @@ function trySkipArithCompound(openParenIdx: number, ctx: ParseContext, nestedDep
   return arith.end;
 }
 
-function stepDollar(
-  dollarIdx: number,
-  inDouble: boolean,
-  ctx: ParseContext,
-  nestedDepth: number,
-): { end: number; enteredDouble: boolean } {
+function stepDollar(dollarIdx: number, inDouble: boolean, ctx: ParseContext, nestedDepth: number): { end: number; enteredDouble: boolean } {
   const { input } = ctx;
   const next = nextNonContIdx(input, dollarIdx + 1);
   if (input[next] === "(" || input[next] === "{") {
@@ -585,13 +543,17 @@ interface CaseFrame {
   stage: "word" | "in" | "pattern-start" | "pattern-alt" | "body";
 }
 
-interface SubstState {
+interface CaseTracker {
   depth: number;
-  curWord: string;
-  curWordQuoted: boolean;
   inCmdPos: boolean;
+  expectFuncName: boolean;
   emptyParen: boolean;
   caseStack: CaseFrame[];
+}
+
+interface SubstState extends CaseTracker {
+  curWord: string;
+  curWordQuoted: boolean;
   pendingHeredocs: PendingHeredoc[];
 }
 
@@ -604,58 +566,78 @@ function queueHeredoc(
   if (delimCtx.ambiguous) ctx.ambiguous = true;
   if (delimWord.raw.length > 0) {
     const cleanRaw = stripLineContinuations(delimWord.raw);
-    const delimiter = unquoteHeredocDelim(cleanRaw, ctx);
+    const delimiter = unquoteWord(cleanRaw, ctx);
     pendingHeredocs.push({ delimiter, quoted: /['"\\]/.test(cleanRaw), stripTabs, targetScripts });
   }
   return delimWord.end;
 }
 
-function finishSubstWord(state: SubstState): void {
-  const hasWord = state.curWord.length > 0 || state.curWordQuoted;
-  const word = state.curWordQuoted ? "" : state.curWord;
-  state.curWord = "";
-  state.curWordQuoted = false;
+function isInCasePattern(t: CaseTracker): boolean {
+  const top = t.caseStack[t.caseStack.length - 1];
+  return Boolean(top && top.depth === t.depth && (top.stage === "pattern-start" || top.stage === "pattern-alt"));
+}
+
+function advanceCaseWord(t: CaseTracker, word: string, hasWord: boolean): void {
   if (!hasWord) return;
-  const top = state.caseStack[state.caseStack.length - 1];
-  const inPat = Boolean(top && top.depth === state.depth && (top.stage === "pattern-start" || top.stage === "pattern-alt"));
-  if (top && top.depth === state.depth && top.stage === "word") {
-    top.stage = "in";
-    state.inCmdPos = false;
-    return;
-  }
-  if (top && top.depth === state.depth && top.stage === "in") {
+  if (t.expectFuncName) { t.expectFuncName = false; t.inCmdPos = true; return; }
+  const top = t.caseStack[t.caseStack.length - 1];
+  const inPat = isInCasePattern(t);
+  if (top && top.depth === t.depth && top.stage === "word") { top.stage = "in"; t.inCmdPos = false; return; }
+  if (top && top.depth === t.depth && top.stage === "in") {
     if (word === "in") top.stage = "pattern-start";
-    else state.caseStack.pop();
-    state.inCmdPos = false;
+    else t.caseStack.pop();
+    t.inCmdPos = false;
     return;
   }
-  if (word === "{" && !inPat) {
-    state.inCmdPos = true;
+  if (t.inCmdPos && !inPat && word === "{") return;
+  if (t.inCmdPos && !inPat && word === "function") { t.expectFuncName = true; t.inCmdPos = false; return; }
+  if (t.inCmdPos && !inPat && word === "case") { t.caseStack.push({ depth: t.depth, stage: "word" }); t.inCmdPos = false; return; }
+  if (top && top.depth === t.depth && word === "esac" && (top.stage === "pattern-start" || (top.stage === "body" && t.inCmdPos))) {
+    t.caseStack.pop();
+    t.inCmdPos = false;
     return;
   }
-  if (state.inCmdPos && !inPat && word === "case") {
-    state.caseStack.push({ depth: state.depth, stage: "word" });
-    state.inCmdPos = false;
-    return;
+  if (t.inCmdPos && (CMD_POS_KEYWORDS.has(word) || ENV_ASSIGN_RE.test(word))) return;
+  t.inCmdPos = false;
+}
+
+function stepCaseOperator(input: string, i: number, t: CaseTracker): { end: number; flush: boolean; handled: boolean } {
+  const ch = input[i];
+  const top = t.caseStack[t.caseStack.length - 1];
+  const inPat = isInCasePattern(t);
+  if (ch === "|" && inPat && top) { top.stage = "pattern-alt"; t.inCmdPos = false; return { end: i + 1, flush: false, handled: true }; }
+  if (ch === ";" && top && top.depth === t.depth) {
+    const p1 = nextNonContIdx(input, i + 1);
+    if (input[p1] === ";" || input[p1] === "&") {
+      const p2 = input[p1] === ";" ? nextNonContIdx(input, p1 + 1) : -1;
+      top.stage = "pattern-start";
+      t.inCmdPos = true;
+      return { end: p2 >= 0 && input[p2] === "&" ? p2 + 1 : p1 + 1, flush: true, handled: true };
+    }
   }
-  if (top && top.depth === state.depth && word === "esac" && (top.stage === "pattern-start" || (top.stage === "body" && state.inCmdPos))) {
-    state.caseStack.pop();
-    state.inCmdPos = false;
-    return;
+  if (ch === "(" && top && top.depth === t.depth && top.stage === "pattern-start") {
+    top.stage = "pattern-alt";
+    t.inCmdPos = false;
+    return { end: i + 1, flush: false, handled: true };
   }
-  if (state.inCmdPos && (CMD_POS_KEYWORDS.has(word) || ENV_ASSIGN_RE.test(word))) return;
-  state.inCmdPos = false;
+  if (ch === ")" && inPat && top) { top.stage = "body"; t.inCmdPos = true; return { end: i + 1, flush: true, handled: true }; }
+  return { end: i, flush: false, handled: false };
 }
 
 function stepSubstOperator(i: number, state: SubstState, ctx: ParseContext, nestedDepth: number): number {
   const { input } = ctx;
-  finishSubstWord(state);
+  const hasWord = state.curWord.length > 0 || state.curWordQuoted;
+  const word = state.curWordQuoted ? "" : state.curWord;
+  state.curWord = "";
+  state.curWordQuoted = false;
+  advanceCaseWord(state, word, hasWord);
   const ch = input[i];
   if (ch === " " || ch === "\t" || ch === "\r") return i + 1;
   const wasEmptyParen = state.emptyParen;
   state.emptyParen = false;
   if (ch === "\n") {
     state.inCmdPos = true;
+    state.expectFuncName = false;
     if (state.pendingHeredocs.length === 0) return i + 1;
     const end = consumeHeredocs(i + 1, state.pendingHeredocs, ctx);
     state.pendingHeredocs.length = 0;
@@ -669,21 +651,10 @@ function stepSubstOperator(i: number, state: SubstState, ctx: ParseContext, nest
         : redir.end;
     }
   }
-  const top = state.caseStack[state.caseStack.length - 1];
-  const inCasePattern = Boolean(top && top.depth === state.depth && (top.stage === "pattern-start" || top.stage === "pattern-alt"));
-  if (ch === "|" && inCasePattern && top) { top.stage = "pattern-alt"; state.inCmdPos = false; return i + 1; }
-  if (ch === ";" && top && top.depth === state.depth) {
-    const p1 = nextNonContIdx(input, i + 1);
-    if (input[p1] === ";" || input[p1] === "&") {
-      const p2 = input[p1] === ";" ? nextNonContIdx(input, p1 + 1) : -1;
-      top.stage = "pattern-start";
-      state.inCmdPos = true;
-      return p2 >= 0 && input[p2] === "&" ? p2 + 1 : p1 + 1;
-    }
-  }
-  if (ch === ";" || ch === "|" || ch === "&") { state.inCmdPos = true; return i + 1; }
+  const caseStep = stepCaseOperator(input, i, state);
+  if (caseStep.handled) return caseStep.end;
+  if (ch === ";" || ch === "|" || ch === "&") { state.inCmdPos = true; state.expectFuncName = false; return i + 1; }
   if (ch === "(") {
-    if (top && top.depth === state.depth && top.stage === "pattern-start") { top.stage = "pattern-alt"; state.inCmdPos = false; return i + 1; }
     const arithEnd = trySkipArithCompound(i, ctx, nestedDepth);
     if (arithEnd >= 0) { state.inCmdPos = false; return arithEnd; }
     state.depth += 1;
@@ -691,24 +662,15 @@ function stepSubstOperator(i: number, state: SubstState, ctx: ParseContext, nest
     state.emptyParen = true;
     return i + 1;
   }
-  if (ch === ")") {
-    if (!inCasePattern) state.depth -= 1;
-    const closedPattern = Boolean(top && top.depth === state.depth && (top.stage === "pattern-start" || top.stage === "pattern-alt"));
-    if (closedPattern && top) top.stage = "body";
-    state.inCmdPos = closedPattern || wasEmptyParen;
-  }
+  if (ch === ")") { state.depth -= 1; state.inCmdPos = wasEmptyParen; }
   return i + 1;
 }
 
-function readCommandSubst(
-  openParenIdx: number,
-  outerCtx: ParseContext,
-  nestedDepth = 0,
-): { content: string; end: number } {
+function readCommandSubst(openParenIdx: number, outerCtx: ParseContext, nestedDepth = 0): { content: string; end: number } {
   const { input } = outerCtx;
   const innerCtx: ParseContext = { input, depthExceeded: false, ambiguous: false };
   const state: SubstState = {
-    depth: 1, curWord: "", curWordQuoted: false, inCmdPos: true, emptyParen: false, caseStack: [], pendingHeredocs: [],
+    depth: 1, curWord: "", curWordQuoted: false, inCmdPos: true, expectFuncName: false, emptyParen: false, caseStack: [], pendingHeredocs: [],
   };
   let inDouble = false;
   let atWordStart = true;
@@ -850,43 +812,48 @@ function tokenizeShell(input: string, arithMode: ArithMode): TokenizedShell {
   const compoundStdinScripts: string[] = [];
   const ctx: ParseContext = { input, substitutions: [], depthExceeded: false, ambiguous: false };
   const pendingHeredocs: PendingHeredoc[] = [];
+  const tracker: CaseTracker = { depth: 0, inCmdPos: true, expectFuncName: false, emptyParen: false, caseStack: [] };
   let current: CommandSegment = { words: [], stdinScripts: [] };
-  const flush = (): void => {
-    if (current.words.length > 0) segments.push(current);
-    current = { words: [], stdinScripts: [] };
-  };
+  const flush = (): void => { if (current.words.length > 0) segments.push(current); current = { words: [], stdinScripts: [] }; };
+  const flushCmd = (): void => { flush(); tracker.inCmdPos = true; tracker.expectFuncName = false; };
   let i = 0;
   while (i < input.length) {
     i = skipHorizontalSpace(input, i);
     if (i >= input.length) break;
     const ch = input[i];
-    if (ch === "\r") {
+    if (ch === "\r") { i += 1; continue; }
+    if (ch === "#") { const nl = input.indexOf("\n", i); i = nl === -1 ? input.length : nl; continue; }
+    const wasEmptyParen = tracker.emptyParen;
+    tracker.emptyParen = false;
+    if (ch === "\n") {
+      flushCmd();
       i += 1;
-    } else if (ch === "#") {
-      const nl = input.indexOf("\n", i);
-      i = nl === -1 ? input.length : nl;
-    } else if (ch === "\n") {
-      flush();
-      i += 1;
-      if (pendingHeredocs.length > 0) {
-        i = consumeHeredocs(i, pendingHeredocs, ctx);
-        pendingHeredocs.length = 0;
-      }
-    } else if (input.slice(i, i + 2) === "&&" || input.slice(i, i + 2) === "||" || input.slice(i, i + 2) === "|&") {
-      flush();
-      i += 2;
-    } else {
-      const arithEnd = ch === "(" && arithMode !== "subshell" ? trySkipArithCompound(i, ctx, 0, arithMode === "both") : -1;
-      const redir = arithEnd >= 0 ? null : matchRedirOp(input, i);
-      if (arithEnd >= 0) { flush(); i = arithEnd; }
-      else if (redir) i = consumeRedirection(redir.end, redir.op, current, pendingHeredocs, ctx, compoundStdinScripts);
-      else if (ch === ";" || ch === "(" || ch === ")" || ch === "|" || ch === "&") { flush(); i += 1; }
-      else {
-        const word = readShellWord(i, ctx);
-        if (word.raw) current.words.push(word.raw);
-        i = word.end > i ? word.end : i + 1;
-      }
+      if (pendingHeredocs.length > 0) { i = consumeHeredocs(i, pendingHeredocs, ctx); pendingHeredocs.length = 0; }
+      continue;
     }
+    if (input.slice(i, i + 2) === "&&" || input.slice(i, i + 2) === "||" || input.slice(i, i + 2) === "|&") { flushCmd(); i += 2; continue; }
+    const caseStep = stepCaseOperator(input, i, tracker);
+    if (caseStep.handled) { if (caseStep.flush) flush(); i = caseStep.end; continue; }
+    const arithEnd = ch === "(" && arithMode !== "subshell" ? trySkipArithCompound(i, ctx, 0, arithMode === "both") : -1;
+    if (arithEnd >= 0) { flush(); tracker.inCmdPos = false; i = arithEnd; continue; }
+    const redir = matchRedirOp(input, i);
+    if (redir) { i = consumeRedirection(redir.end, redir.op, current, pendingHeredocs, ctx, compoundStdinScripts); continue; }
+    if (ch === ";" || ch === "|" || ch === "&") { flushCmd(); i += 1; continue; }
+    if (ch === "(" || ch === ")") {
+      flush();
+      tracker.depth = ch === "(" ? tracker.depth + 1 : Math.max(0, tracker.depth - 1);
+      tracker.inCmdPos = ch === "(" ? true : wasEmptyParen;
+      tracker.emptyParen = ch === "(";
+      i += 1;
+      continue;
+    }
+    const word = readShellWord(i, ctx);
+    if (word.raw) {
+      current.words.push(word.raw);
+      const clean = stripLineContinuations(word.raw);
+      advanceCaseWord(tracker, /['"\\$`]/.test(clean) ? "" : clean, true);
+    }
+    i = word.end > i ? word.end : i + 1;
   }
   flush();
   if (pendingHeredocs.length > 0) ctx.ambiguous = true;
@@ -943,32 +910,44 @@ function splitEnvSplitString(str: string): string[] {
   return words;
 }
 
+interface InspectContext {
+  depth: number;
+  inheritedStdin?: string[];
+  hasFdStartupEnv: boolean;
+}
+
+function isFdStartupEnvAssign(word: string): boolean {
+  const m = /^(?:BASH_ENV|ENV)\+?=(.*)$/.exec(word);
+  return Boolean(m && isStdinOrFdPath(m[1]));
+}
+
 function runScriptFlag(
-  script: string, spec: WrapperSpec, segment: CommandSegment, afterIdx: number, depth: number, deferredScripts?: string[],
+  script: string, spec: WrapperSpec, segment: CommandSegment, afterIdx: number, state: InspectContext, deferredScripts?: string[],
 ): { detected: CloudDetection; done: boolean } {
   if (spec.envSplitMode) {
-    if (depth + 1 > MAX_SHELL_PARSE_DEPTH) return { detected: { kind: "depth-exceeded" }, done: true };
+    if (state.depth + 1 > MAX_SHELL_PARSE_DEPTH) return { detected: { kind: "depth-exceeded" }, done: true };
     const combined = [
       ...splitEnvSplitString(script),
       ...segment.words.slice(afterIdx).map((w) => decodeWord(w, segment.preUnquoted)),
     ];
     const spliced: CommandSegment = { words: combined, stdinScripts: segment.stdinScripts, preUnquoted: true };
-    const envRes = unwrapWrapper(spliced, 0, WRAPPERS.env, depth + 1);
+    const envState: InspectContext = { depth: state.depth + 1, hasFdStartupEnv: state.hasFdStartupEnv };
+    const envRes = unwrapWrapper(spliced, 0, WRAPPERS.env, envState);
     const detected =
       envRes.detected ??
-      inspectCommandSegment({ words: combined.slice(envRes.nextIdx), stdinScripts: segment.stdinScripts, preUnquoted: true }, depth + 1);
+      inspectCommandSegment({ words: combined.slice(envRes.nextIdx), stdinScripts: segment.stdinScripts, preUnquoted: true }, envState);
     return { detected, done: true };
   }
   if (deferredScripts) {
     if (script) deferredScripts.push(script);
     return { detected: null, done: false };
   }
-  const detected = script ? detectCloudCliInvocation(script, depth + 1) : null;
+  const detected = script ? inspectShellScript(script, state.depth + 1, "arith", segment.stdinScripts) : null;
   return { detected, done: Boolean(detected) };
 }
 
 function scanShortCluster(
-  segment: CommandSegment, idx: number, w: string, spec: WrapperSpec, depth: number, deferredScripts?: string[],
+  segment: CommandSegment, idx: number, w: string, spec: WrapperSpec, state: InspectContext, deferredScripts?: string[],
 ): { detected?: CloudDetection; advance: number; done?: boolean } {
   for (let k = 1; k < w.length; k += 1) {
     const ch = w[k];
@@ -976,7 +955,7 @@ function scanShortCluster(
       const rest = w.slice(k + 1);
       const script = rest || (idx + 1 < segment.words.length ? decodeWord(segment.words[idx + 1], segment.preUnquoted) : "");
       const advance = rest ? 1 : 2;
-      const run = runScriptFlag(script, spec, segment, idx + advance, depth, deferredScripts);
+      const run = runScriptFlag(script, spec, segment, idx + advance, state, deferredScripts);
       return run.done ? { detected: run.detected, advance: segment.words.length, done: true } : { advance };
     }
     if (spec.shortArgFlags.has(ch)) return { advance: k + 1 < w.length ? 1 : 2 };
@@ -985,7 +964,7 @@ function scanShortCluster(
 }
 
 function unwrapWrapper(
-  segment: CommandSegment, start: number, spec: WrapperSpec, depth: number, deferredScripts?: string[],
+  segment: CommandSegment, start: number, spec: WrapperSpec, state: InspectContext, deferredScripts?: string[],
 ): { detected?: CloudDetection; nextIdx: number } {
   const { words, preUnquoted } = segment;
   let i = start;
@@ -1000,7 +979,7 @@ function unwrapWrapper(
       if (spec.longScriptFlags?.has(flag)) {
         const script = eq >= 0 ? w.slice(eq + 1) : i + 1 < words.length ? decodeWord(words[i + 1], preUnquoted) : "";
         const advance = eq >= 0 ? 1 : 2;
-        const run = runScriptFlag(script, spec, segment, i + advance, depth, deferredScripts);
+        const run = runScriptFlag(script, spec, segment, i + advance, state, deferredScripts);
         if (run.done) return { detected: run.detected, nextIdx: words.length };
         i += advance;
         continue;
@@ -1009,12 +988,16 @@ function unwrapWrapper(
       continue;
     }
     if (!stopFlags && w.startsWith("-") && w.length > 1) {
-      const res = scanShortCluster(segment, i, w, spec, depth, deferredScripts);
+      const res = scanShortCluster(segment, i, w, spec, state, deferredScripts);
       if (res.detected || res.done) return { detected: res.detected, nextIdx: words.length };
       i += res.advance;
       continue;
     }
-    if (spec.allowEnvAssign && w.includes("=")) { i += 1; continue; }
+    if (spec.allowEnvAssign && w.includes("=")) {
+      if (isFdStartupEnvAssign(w)) state.hasFdStartupEnv = true;
+      i += 1;
+      continue;
+    }
     break;
   }
   i += spec.skipPositional ?? 0;
@@ -1046,15 +1029,15 @@ function isStdinOrFdPath(rawPath: string): boolean {
   return /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/(?:self|\d+)\/fd\/\d+)$/.test(posix.normalize(rawPath));
 }
 
-function inspectScripts(scripts: string[], depth: number, arithMode: ArithMode = "arith"): CloudDetection {
+function inspectScripts(scripts: string[], depth: number, arithMode: ArithMode = "arith", inheritedStdin?: string[]): CloudDetection {
   for (const script of scripts) {
-    const hit = detectCloudCliInvocation(script, depth, arithMode);
+    const hit = inspectShellScript(script, depth, arithMode, inheritedStdin);
     if (hit) return hit;
   }
   return null;
 }
 
-function inspectShellInvocation(shellName: string, segment: CommandSegment, start: number, depth: number): CloudDetection {
+function inspectShellInvocation(shellName: string, segment: CommandSegment, start: number, state: InspectContext): CloudDetection {
   const { words, stdinScripts, preUnquoted } = segment;
   const childArith: ArithMode =
     shellName === "dash" || shellName === "csh" || shellName === "tcsh" ? "subshell" : shellName === "sh" ? "both" : "arith";
@@ -1102,77 +1085,102 @@ function inspectShellInvocation(shellName: string, segment: CommandSegment, star
   }
   if (hasDashN) return null;
   if (hasDashC && i < words.length) {
-    const hit = detectCloudCliInvocation(decodeWord(words[i], preUnquoted), depth + 1, childArith);
+    const hit = inspectShellScript(decodeWord(words[i], preUnquoted), state.depth + 1, childArith, stdinScripts);
     if (hit) return hit;
   }
-  const readsStdin = hasFdRcfile || (!hasDashC && (i >= words.length || hasDashS || isStdinOrFdPath(decodeWord(words[i], preUnquoted))));
-  return readsStdin ? inspectScripts(stdinScripts, depth + 1, childArith) : null;
+  const readsStdin =
+    hasFdRcfile || state.hasFdStartupEnv || (!hasDashC && (i >= words.length || hasDashS || isStdinOrFdPath(decodeWord(words[i], preUnquoted))));
+  return readsStdin ? inspectScripts(stdinScripts, state.depth + 1, childArith) : null;
 }
 
-function inspectCommandSegment(segment: CommandSegment, depth: number, inheritedStdin?: string[]): CloudDetection {
+function inspectPkgManagerExec(
+  base: string, segment: CommandSegment, start: number, state: InspectContext,
+): { detected?: CloudDetection; nextIdx: number | null } {
+  const isNpm = base === "npm";
+  const preScripts: string[] = [];
+  const pre = unwrapWrapper(segment, start, isNpm ? NPM_PRE_SPEC : PKG_MANAGER_PRE_SPEC, state, isNpm ? preScripts : undefined);
+  const sub = pre.nextIdx < segment.words.length ? decodeWord(segment.words[pre.nextIdx], segment.preUnquoted) : "";
+  const isExec = isNpm ? sub === "exec" || sub === "x" : sub === "exec" || sub === "dlx";
+  if (!isExec) return { nextIdx: null };
+  const preHit = inspectScripts(preScripts, state.depth + 1, "arith", segment.stdinScripts);
+  if (preHit) return { detected: preHit, nextIdx: null };
+  const res = unwrapWrapper(segment, pre.nextIdx + 1, NPX_SPEC, state);
+  return { detected: res.detected, nextIdx: res.nextIdx };
+}
+
+function inspectCommandSegment(segment: CommandSegment, state: InspectContext): CloudDetection {
   const { words, preUnquoted } = segment;
+  const segState: InspectContext = { ...state };
   let i = 0;
   while (i < words.length) {
     const raw = words[i];
     const unquoted = decodeWord(raw, preUnquoted);
-    if (ENV_ASSIGN_RE.test(unquoted) || (!preUnquoted && SHELL_PREFIX_KEYWORDS.has(stripLineContinuations(raw)))) {
+    if (ENV_ASSIGN_RE.test(unquoted)) {
+      if (isFdStartupEnvAssign(unquoted)) segState.hasFdStartupEnv = true;
       i += 1;
       continue;
     }
+    if (!preUnquoted && stripLineContinuations(raw) === "function" && i + 1 < words.length) { i += 2; continue; }
+    if (!preUnquoted && SHELL_PREFIX_KEYWORDS.has(stripLineContinuations(raw))) { i += 1; continue; }
     if (unquoted === "." || unquoted === "source") {
       const next = i + 1;
       const argIdx = next < words.length && decodeWord(words[next], preUnquoted) === "--" ? next + 1 : next;
       if (argIdx >= words.length || !isStdinOrFdPath(decodeWord(words[argIdx], preUnquoted))) return null;
-      return inspectScripts(segment.stdinScripts, depth + 1);
+      return inspectScripts(segment.stdinScripts, segState.depth + 1);
     }
     const slash = unquoted.lastIndexOf("/");
     const base = (slash >= 0 ? unquoted.slice(slash + 1) : unquoted).toLowerCase();
     if (base === "claude" || base === "agy") return { kind: "cli", cli: base };
+    if (base === "export" || base === "declare" || base === "typeset") {
+      for (let j = i + 1; j < words.length; j += 1) {
+        if (isFdStartupEnvAssign(decodeWord(words[j], preUnquoted))) state.hasFdStartupEnv = true;
+      }
+      return null;
+    }
     if (base === "command") {
       const next = unwrapCommandBuiltin(segment, i + 1);
       if (next === null) return null;
       i = next;
       continue;
     }
-    if (SHELL_BINARIES.has(base)) return inspectShellInvocation(base, segment, i + 1, depth);
+    if (SHELL_BINARIES.has(base)) return inspectShellInvocation(base, segment, i + 1, segState);
     if (base === "pnpm" || base === "yarn" || base === "npm") {
-      const isNpm = base === "npm";
-      const preScripts: string[] = [];
-      const pre = unwrapWrapper(segment, i + 1, isNpm ? NPM_PRE_SPEC : PKG_MANAGER_PRE_SPEC, depth, isNpm ? preScripts : undefined);
-      const sub = pre.nextIdx < words.length ? decodeWord(words[pre.nextIdx], preUnquoted) : "";
-      const isExec = isNpm ? sub === "exec" || sub === "x" : sub === "exec" || sub === "dlx";
-      if (!isExec) return null;
-      const preHit = inspectScripts(preScripts, depth + 1);
-      if (preHit) return preHit;
-      const res = unwrapWrapper(segment, pre.nextIdx + 1, NPX_SPEC, depth);
-      if (res.detected) return res.detected;
+      const res = inspectPkgManagerExec(base, segment, i + 1, segState);
+      if (res.detected || res.nextIdx === null) return res.detected ?? null;
       i = res.nextIdx;
       continue;
     }
     const spec = WRAPPERS[base];
     if (!spec) return null;
-    const res = unwrapWrapper(segment, i + 1, spec, depth);
+    const res = unwrapWrapper(segment, i + 1, spec, segState);
     if (res.detected) return res.detected;
-    if (base === "exec" && res.nextIdx >= words.length && inheritedStdin) {
-      for (const script of segment.stdinScripts) {
-        if (!inheritedStdin.includes(script)) inheritedStdin.push(script);
-      }
+    if (base === "exec" && res.nextIdx >= words.length && state.inheritedStdin) {
+      for (const s of segment.stdinScripts) if (!state.inheritedStdin.includes(s)) state.inheritedStdin.push(s);
     }
     i = res.nextIdx;
   }
+  if (segState.hasFdStartupEnv) state.hasFdStartupEnv = true;
   return null;
 }
 
-export function detectCloudCliInvocation(command: string, depth = 0, arithMode: ArithMode = "arith"): CloudDetection {
+function inspectShellScript(
+  command: string, depth: number, arithMode: ArithMode = "arith", inheritedStdin?: string[],
+): CloudDetection {
   if (depth > MAX_SHELL_PARSE_DEPTH) return { kind: "depth-exceeded" };
   if (!command.trim()) return null;
   const { segments, substitutions, compoundStdinScripts, depthExceeded, ambiguous } = tokenizeShell(command, arithMode);
   if (depthExceeded) return { kind: "depth-exceeded" };
+  if (inheritedStdin?.length) compoundStdinScripts.push(...inheritedStdin);
+  const state: InspectContext = { depth, inheritedStdin: compoundStdinScripts, hasFdStartupEnv: false };
   for (const segment of segments) {
     const target =
       compoundStdinScripts.length > 0 ? { ...segment, stdinScripts: [...segment.stdinScripts, ...compoundStdinScripts] } : segment;
-    const hit = inspectCommandSegment(target, depth, compoundStdinScripts);
+    const hit = inspectCommandSegment(target, state);
     if (hit) return hit;
   }
   return inspectScripts(substitutions, depth + 1, arithMode) ?? (ambiguous ? { kind: "ambiguous" } : null);
+}
+
+export function detectCloudCliInvocation(command: string): CloudDetection {
+  return inspectShellScript(command, 0);
 }

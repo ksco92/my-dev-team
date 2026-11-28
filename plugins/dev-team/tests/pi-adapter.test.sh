@@ -979,6 +979,22 @@ await test("default ask mode fails closed without UI on run_agent(claude/agy) an
     ["claude", "A[0]+=1 claude -p hi"],
     ["claude", 'echo "${x:-$\'}\\"\'}" ; claude -p hi #\''],
     ["claude", 'echo "${x:-\'}\\"\'}" ; claude -p hi #\''],
+    ["claude", 'echo "$(echo { case x in)" ; claude -p hi # " )"'],
+    ["claude", 'echo "$(function f { case x in x) echo ok ;; esac; }; claude -p hi)"'],
+    ["claude", "sh -c \"sh\" <<'EOF'\nclaude -p hi\nEOF"],
+    ["claude", 'bash -c "bash" <<< "claude -p hi"'],
+    ["claude", 'bash -c "source /dev/fd/0" <<< "claude -p hi"'],
+    ["claude", "function f { claude -p hi; }; f"],
+    ["claude", 'case "$x" in a) claude -p hi;; esac'],
+    ["claude", "BASH_ENV=/dev/fd/0 bash -c true <<< claude"],
+    ["claude", "BASH_ENV=/dev/fd/0 bash /dev/null <<EOF\nclaude\nEOF"],
+    ["claude", "BASH_ENV=/dev/fd/3 bash -c true 3<<< claude"],
+    ["claude", "env BASH_ENV=/dev/fd/0 bash -c true <<< claude"],
+    ["claude", 'env -S "BASH_ENV=/dev/fd/0 bash -c true" <<< claude'],
+    ["claude", "export BASH_ENV=/dev/fd/0; bash -c true <<< claude"],
+    ["claude", "exec 3<<< claude; BASH_ENV=/dev/fd/3 bash -c true"],
+    ["claude", "ENV=/dev/fd/0 sh -i -c true <<< claude"],
+    ["claude", "ENV=/dev/fd/0 dash -i -c true <<EOF\nclaude\nEOF"],
   ];
   for (const [cli, cmd] of cloudBashCommands) {
     const res = await gatedToolCall({ toolName: "bash", input: { command: cmd } }, noUiCtx);
@@ -1080,6 +1096,11 @@ await test("benign bash commands and heredocs pass without prompting in both ask
     'exec 3<<< "claude -p hi"; cat /dev/fd/3',
     "source ./helper.sh",
     ". ./env.sh",
+    'bash -c "echo hi" <<< "claude -p hi"',
+    'case "$x" in a|claude) echo ok;; esac',
+    'case "claude" in a|claude) echo ok;; esac',
+    "BASH_ENV=/etc/profile bash -c true <<< claude",
+    "export BASH_ENV=/dev/fd/0; cat <<< claude",
   ];
   for (const mode of ["ask", "off"]) {
     const { handlers } = createHarness(undefined, mode);

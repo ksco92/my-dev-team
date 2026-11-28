@@ -73,9 +73,10 @@ out to `claude` / `agy` via `bash`. Adding a human-only `/cloud` session toggle 
 
 ## Acceptance Criteria
 
-- [ ] Every function in `plugins/dev-team/pi/dev-team.ts` stays at or under 60 code lines and 4
-      levels of nesting, with only `node:*` runtime imports, erasable TypeScript syntax, and comment
-      lines well under code lines (no single-use one-statement helpers).
+- [ ] Every function in `plugins/dev-team/pi/dev-team.ts` and `plugins/dev-team/pi/cloud-gate.ts`
+      stays at or under 60 code lines and 4 levels of nesting, with only `node:*` runtime imports,
+      erasable TypeScript syntax, and comment lines well under code lines (no single-use
+      one-statement helpers).
 - [ ] All covered `bash` cloud-CLI forms (direct, path-prefixed, case variant, wrappers, pipelines,
       command substitutions, `sh -c`) are gated and all benign non-invocation forms (`.claude/`,
       `CLAUDE.md`, quoted strings, `which`/`command -v`, redirection targets, commit messages) pass
@@ -96,12 +97,13 @@ out to `claude` / `agy` via `bash`. Adding a human-only `/cloud` session toggle 
 
 ## Implementation Plan
 
-1. Add cloud-mode state management (`parseCloudMode`, `createCloudGate` or module helpers), the
-   `/cloud` command handler, and `session_start` reset in `plugins/dev-team/pi/dev-team.ts`.
-2. Add quote-aware shell tokenization and `detectCloudCliInvocation` (with bounded recursion depth
-   for nested substitutions / `sh -c`) and wire cloud authorization into both `tool_call` (`bash`)
-   and `executeRunAgent`, plus `DEV_TEAM_CLOUD_MODE: "off"` for `backend: "pi"` child processes and
-   dynamic cloud-mode notice in `before_agent_start`.
+1. Add cloud-mode state management (`parseCloudMode`, `resetCloudState`, `authorizeCloudCall`,
+   `handleCloudCommand`) and quote-aware shell tokenization (`detectCloudCliInvocation`, with
+   bounded recursion depth for nested substitutions / `sh -c`) in
+   `plugins/dev-team/pi/cloud-gate.ts`.
+2. Wire `/cloud`, `session_start` reset, cloud authorization in both `tool_call` (`bash`) and
+   `executeRunAgent`, `DEV_TEAM_CLOUD_MODE: "off"` for `backend: "pi"` child processes, and the
+   dynamic cloud-mode notice in `before_agent_start` in `plugins/dev-team/pi/dev-team.ts`.
 3. Update `plugins/dev-team/tests/pi-adapter.test.sh` (record `DEV_TEAM_CLOUD_MODE` in
    `agent-stub.sh`, keep existing backend tests passing with `DEV_TEAM_CLOUD_MODE=on`, and add
    comprehensive cloud-gate tests).
