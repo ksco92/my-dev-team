@@ -946,6 +946,21 @@ await test("default ask mode fails closed without UI on run_agent(claude/agy) an
     ["claude", 'echo "$(case b in (case) echo 1;; b) claude -p hi;; esac)"'],
     ["claude", 'echo "$(case b in\ncase) echo 1;;\nb) claude -p hi;;\nesac)"'],
     ["claude", 'echo "$(f() { case x in x) echo ok ;; esac; }; claude -p hi)"'],
+    ["claude", "dash -c 'echo \"$(f() case x in a) echo 1;; esac; claude -p hi)\"'"],
+    ["claude", "sh -c 'echo \"$(f() case x in a) echo 1;; esac; claude -p hi)\"'"],
+    ["claude", "zsh -c 'echo \"$(f() case x in a) echo 1;; esac; claude -p hi)\"'"],
+    ["claude", "dash -c 'echo \"$(case b in a) : ;\\\n; b) claude -p hi ;; esac)\"'"],
+    ["claude", "env -S '-u X\\tY claude -p hi'"],
+    ["claude", "env -S 'FOO=1\\n2 claude -p hi'"],
+    ["claude", 'npm -c "claude -p hi" exec'],
+    ["claude", 'npm --call="claude -p hi" x'],
+    ["claude", 'npm --call "claude -p hi" exec'],
+    ["claude", "npm -p foo exec -- claude -p hi"],
+    ["claude", 'bash /dev/fd/./0 <<< "claude -p hi"'],
+    ["claude", 'bash /dev/fd/3 3<<< "claude -p hi"'],
+    ["claude", "sh /dev/fd/3 3<<'EOF'\nclaude -p hi\nEOF"],
+    ["claude", 'bash --rcfile /dev/fd/3 -i -c : 3<<< "claude -p hi"'],
+    ["claude", 'bash --rcfile=/dev/fd/3 -i -c : 3<<< "claude -p hi"'],
   ];
   for (const [cli, cmd] of cloudBashCommands) {
     const res = await gatedToolCall({ toolName: "bash", input: { command: cmd } }, noUiCtx);
@@ -1041,6 +1056,9 @@ await test("benign bash commands and heredocs pass without prompting in both ask
     'echo "${x:-\'bar\'}"',
     "(( 1 << 2 ))",
     "echo $(( a + b ))",
+    "echo $((echo 'hello'); echo world)",
+    "((echo 'hello'); echo world)",
+    "echo $'hello\\nworld'",
   ];
   for (const mode of ["ask", "off"]) {
     const { handlers } = createHarness(undefined, mode);
@@ -1334,6 +1352,8 @@ await test("bash detector fails closed on unclosed and cross-shell-ambiguous she
     "(( '))' )); claude -p hi # '",
     "echo $(( '))' + $(claude -p hi) ))",
     "echo \"${x:-'\"'}\" ; claude -p hi",
+    'dash -c "echo $\'a\\\\\' ; claude -p hi # \'"',
+    'dash -c "cat <<$\'EOF\'\n\\$EOF\nclaude -p hi\nEOF"',
   ];
   const uiApprove = makeConfirmCtx(async () => true);
   for (const cmd of ambiguousCommands) {
