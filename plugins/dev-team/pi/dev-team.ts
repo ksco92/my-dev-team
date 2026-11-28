@@ -10,10 +10,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
+import { detectCloudCliInvocation } from "./cloud-cli-detector.ts";
 import {
   CLOUD_MODE_NOTICES,
   authorizeCloudCall,
-  detectCloudCliInvocation,
   handleCloudCommand,
   resetCloudState,
 } from "./cloud-gate.ts";

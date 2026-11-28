@@ -1016,6 +1016,17 @@ await test("default ask mode fails closed without UI on run_agent(claude/agy) an
     ["claude", "trap claude EXIT"],
     ["claude", 'trap "claude" 0'],
     ["claude", 'trap -- "claude -p hi" EXIT'],
+    ["claude", "FOO=1 case x in 2>/dev/null; claude -p hi"],
+    ["claude", "FOO=1 case x in 2>/dev/null || claude"],
+    ["claude", "FOO=1 case x in 2>/dev/null | claude"],
+    ["claude", "coproc case x in 2>/dev/null; claude -p hi"],
+    ["claude", "echo $((\n# (\nclaude -p hi\n) ; # ))\ntrue)"],
+    ["claude", "readonly BASH_ENV=/dev/fd/0; export BASH_ENV; bash -c true <<< claude"],
+    ["claude", "f() { local BASH_ENV=/dev/fd/0; export BASH_ENV; bash -c true <<< claude; }; f"],
+    ["claude", "PS4='$(claude -p hi)' sh -x -c :"],
+    ["claude", "PS4='$(claude)'; set -x; :"],
+    ["claude", 'PROMPT_COMMAND="claude -p hi" bash -i </dev/null'],
+    ["claude", 'env PROMPT_COMMAND="claude -p hi" bash -i </dev/null'],
   ];
   for (const [cli, cmd] of cloudBashCommands) {
     const res = await gatedToolCall({ toolName: "bash", input: { command: cmd } }, noUiCtx);
@@ -1132,6 +1143,10 @@ await test("benign bash commands and heredocs pass without prompting in both ask
     "trap -p",
     "trap -l",
     'trap "" EXIT',
+    "echo $(( 16#ff ))",
+    "sudo cp file.{txt,bak}",
+    "PS4='+ '",
+    "PROMPT_COMMAND='echo ok'",
   ];
   for (const mode of ["ask", "off"]) {
     const { handlers } = createHarness(undefined, mode);
@@ -1433,6 +1448,22 @@ await test("bash detector fails closed on unclosed and cross-shell-ambiguous she
     "{agy,--print} hi",
     "{sh,-c} claude",
     "env {claude,-p} hi",
+    "env {a=b,claude} -p hi",
+    "env -u {X,claude} -p hi",
+    "env -S '' {claude,-p} hi",
+    'sh {-x,-c} "claude -p hi"',
+    "bash {-c,claude}",
+    "sh {-c,claude}",
+    "trap {claude,EXIT}",
+    'trap {"claude -p hi",EXIT}',
+    "nice -n {5,claude}",
+    "exec -a {fake,claude}",
+    "echo hi | xargs -I {a,claude}",
+    "timeout {1,claude}",
+    "pnpm {dlx,@anthropic-ai/claude-code}",
+    "source {/dev/fd/0,x} <<< claude",
+    "export {BASH_ENV=/dev/fd/0,X=1}; bash -c true <<< claude",
+    "clau{d.\\\n.d}e -p hi",
   ];
   const uiApprove = makeConfirmCtx(async () => true);
   for (const cmd of ambiguousCommands) {

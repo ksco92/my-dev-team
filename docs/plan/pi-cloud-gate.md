@@ -73,7 +73,8 @@ out to `claude` / `agy` via `bash`. Adding a human-only `/cloud` session toggle 
 
 ## Acceptance Criteria
 
-- [ ] Every function in `plugins/dev-team/pi/dev-team.ts` and `plugins/dev-team/pi/cloud-gate.ts`
+- [ ] Every function in `plugins/dev-team/pi/dev-team.ts`, `plugins/dev-team/pi/cloud-gate.ts`,
+      `plugins/dev-team/pi/shell-tokenizer.ts`, and `plugins/dev-team/pi/cloud-cli-detector.ts`
       stays at or under 60 code lines and 4 levels of nesting, with only `node:*` runtime imports,
       erasable TypeScript syntax, and comment lines well under code lines (no single-use
       one-statement helpers).
@@ -98,9 +99,11 @@ out to `claude` / `agy` via `bash`. Adding a human-only `/cloud` session toggle 
 ## Implementation Plan
 
 1. Add cloud-mode state management (`parseCloudMode`, `resetCloudState`, `authorizeCloudCall`,
-   `handleCloudCommand`) and quote-aware shell tokenization (`detectCloudCliInvocation`, with
-   bounded recursion depth for nested substitutions / `sh -c`) in
-   `plugins/dev-team/pi/cloud-gate.ts`.
+   `handleCloudCommand`) in `plugins/dev-team/pi/cloud-gate.ts`, POSIX `sh`/`bash` lexical
+   tokenization (`tokenizeShell`, `extractSubstitutions`, `hasUnquotedBraceExpansion`) in
+   `plugins/dev-team/pi/shell-tokenizer.ts`, and wrapper/command detection
+   (`detectCloudCliInvocation`, with bounded recursion depth for nested substitutions / `sh -c`) in
+   `plugins/dev-team/pi/cloud-cli-detector.ts`.
 2. Wire `/cloud`, `session_start` reset, cloud authorization in both `tool_call` (`bash`) and
    `executeRunAgent`, `DEV_TEAM_CLOUD_MODE: "off"` for `backend: "pi"` child processes, and the
    dynamic cloud-mode notice in `before_agent_start` in `plugins/dev-team/pi/dev-team.ts`.
