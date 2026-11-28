@@ -2,6 +2,8 @@
  * Session cloud-mode state, /cloud command handler, and quote-aware bash cloud-CLI detector.
  */
 
+import { posix } from "node:path";
+
 const CLOUD_MODES = ["off", "ask", "once", "on"] as const;
 type CloudMode = (typeof CLOUD_MODES)[number];
 type CloudBaseMode = "off" | "ask";
@@ -28,7 +30,7 @@ export const CLOUD_MODE_NOTICES: Readonly<Partial<Record<CloudMode, string>>> = 
 };
 
 const MAX_SHELL_PARSE_DEPTH = 8;
-const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
+const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
 const SHELL_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([
   "!", "{", "if", "then", "else", "elif", "do", "while", "until", "coproc",
 ]);
@@ -205,10 +207,7 @@ export function handleCloudCommand(state: CloudGateState, rawArgs: string | unde
 }
 
 function lineContinuationLen(input: string, idx: number): number {
-  if (input[idx] !== "\\") return 0;
-  if (input[idx + 1] === "\n") return 2;
-  if (input[idx + 1] === "\r" && input[idx + 2] === "\n") return 3;
-  return 0;
+  return input[idx] === "\\" && input[idx + 1] === "\n" ? 2 : 0;
 }
 
 function nextNonContIdx(input: string, idx: number): number {
@@ -305,7 +304,7 @@ function stripLineContinuations(raw: string): string {
   return out;
 }
 
-function decodeAnsiCSegment(raw: string, openQuoteIdx: number): { text: string; end: number; truncated: boolean } {
+function decodeAnsiCSegment(raw: string, openQuoteIdx: number): { text: string; end: number } {
   let text = "";
   let truncated = false;
   let i = openQuoteIdx + 1;
@@ -321,7 +320,7 @@ function decodeAnsiCSegment(raw: string, openQuoteIdx: number): { text: string; 
       i += 1;
     }
   }
-  return { text, end: raw[i] === "'" ? i + 1 : i, truncated };
+  return { text, end: raw[i] === "'" ? i + 1 : i };
 }
 
 function unquoteHeredocDelim(raw: string, ctx: ParseContext): string {
@@ -342,7 +341,6 @@ function unquoteHeredocDelim(raw: string, ctx: ParseContext): string {
       ctx.ambiguous = true;
       const dec = decodeAnsiCSegment(raw, i + 1);
       out += dec.text;
-      if (dec.truncated) return out;
       i = dec.end;
     } else if (ch === "$" && raw[i + 1] === '"') {
       ctx.ambiguous = true;
@@ -386,7 +384,6 @@ function unquoteWord(raw: string): string {
       if (raw[next] === "'") {
         const dec = decodeAnsiCSegment(raw, next);
         out += dec.text;
-        if (dec.truncated) return out;
         i = dec.end;
       } else { inDouble = true; i = next + 1; }
     } else if (ch === '"') {
@@ -559,20 +556,21 @@ function stepDollar(
 function skipParamExpansion(openBraceIdx: number, outerDouble: boolean, ctx: ParseContext, nestedDepth: number): number {
   const { input } = ctx;
   let inDouble = false;
-  let sawSingle = false;
+  let inSingle = false;
   let i = openBraceIdx + 1;
   while (i < input.length) {
     const step = stepQuotedOrSubst(i, inDouble, outerDouble || inDouble, ctx, nestedDepth);
     if (step) { inDouble = step.inDouble; i = step.end; continue; }
     const ch = input[i];
     if (ch === "'") {
-      if (outerDouble) { sawSingle = true; i += 1; }
+      if (outerDouble) { inSingle = !inSingle; i += 1; }
       else i = skipSingleQuoted(input, i, ctx);
     } else if (ch === '"') {
-      if (outerDouble && sawSingle) ctx.ambiguous = true;
+      if (outerDouble && inSingle) ctx.ambiguous = true;
       inDouble = true;
       i += 1;
     } else if (ch === "}") {
+      if (outerDouble && inSingle) ctx.ambiguous = true;
       return i + 1;
     } else {
       i += 1;
@@ -598,11 +596,7 @@ interface SubstState {
 }
 
 function queueHeredoc(
-  afterOpIdx: number,
-  stripTabs: boolean,
-  pendingHeredocs: PendingHeredoc[],
-  targetScripts: string[],
-  ctx: ParseContext,
+  afterOpIdx: number, stripTabs: boolean, pendingHeredocs: PendingHeredoc[], targetScripts: string[], ctx: ParseContext,
 ): number {
   const i = skipHorizontalSpace(ctx.input, afterOpIdx);
   const delimCtx: ParseContext = { input: ctx.input, depthExceeded: false, ambiguous: false };
@@ -837,12 +831,7 @@ function consumeHeredocs(start: number, queue: PendingHeredoc[], ctx: ParseConte
 }
 
 function consumeRedirection(
-  afterOpIdx: number,
-  op: string,
-  currentSeg: CommandSegment,
-  pendingHeredocs: PendingHeredoc[],
-  ctx: ParseContext,
-  compoundStdinScripts: string[],
+  afterOpIdx: number, op: string, currentSeg: CommandSegment, pendingHeredocs: PendingHeredoc[], ctx: ParseContext, compoundStdinScripts: string[],
 ): number {
   const isCompound = currentSeg.words.length === 0 || COMPOUND_CLOSERS.has(stripLineContinuations(currentSeg.words[0]));
   const targetScripts = isCompound ? compoundStdinScripts : currentSeg.stdinScripts;
@@ -955,12 +944,7 @@ function splitEnvSplitString(str: string): string[] {
 }
 
 function runScriptFlag(
-  script: string,
-  spec: WrapperSpec,
-  segment: CommandSegment,
-  afterIdx: number,
-  depth: number,
-  deferredScripts?: string[],
+  script: string, spec: WrapperSpec, segment: CommandSegment, afterIdx: number, depth: number, deferredScripts?: string[],
 ): { detected: CloudDetection; done: boolean } {
   if (spec.envSplitMode) {
     if (depth + 1 > MAX_SHELL_PARSE_DEPTH) return { detected: { kind: "depth-exceeded" }, done: true };
@@ -984,12 +968,7 @@ function runScriptFlag(
 }
 
 function scanShortCluster(
-  segment: CommandSegment,
-  idx: number,
-  w: string,
-  spec: WrapperSpec,
-  depth: number,
-  deferredScripts?: string[],
+  segment: CommandSegment, idx: number, w: string, spec: WrapperSpec, depth: number, deferredScripts?: string[],
 ): { detected?: CloudDetection; advance: number; done?: boolean } {
   for (let k = 1; k < w.length; k += 1) {
     const ch = w[k];
@@ -1006,11 +985,7 @@ function scanShortCluster(
 }
 
 function unwrapWrapper(
-  segment: CommandSegment,
-  start: number,
-  spec: WrapperSpec,
-  depth: number,
-  deferredScripts?: string[],
+  segment: CommandSegment, start: number, spec: WrapperSpec, depth: number, deferredScripts?: string[],
 ): { detected?: CloudDetection; nextIdx: number } {
   const { words, preUnquoted } = segment;
   let i = start;
@@ -1068,9 +1043,15 @@ function unwrapCommandBuiltin(segment: CommandSegment, start: number): number | 
 function isStdinOrFdPath(rawPath: string): boolean {
   if (rawPath === "-") return true;
   if (!rawPath.startsWith("/")) return false;
-  let norm = rawPath.replace(/\/+/g, "/");
-  while (norm.includes("/./")) norm = norm.replace(/\/\.\//g, "/");
-  return /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/(?:self|\d+)\/fd\/\d+)$/.test(norm);
+  return /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/(?:self|\d+)\/fd\/\d+)$/.test(posix.normalize(rawPath));
+}
+
+function inspectScripts(scripts: string[], depth: number, arithMode: ArithMode = "arith"): CloudDetection {
+  for (const script of scripts) {
+    const hit = detectCloudCliInvocation(script, depth, arithMode);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 function inspectShellInvocation(shellName: string, segment: CommandSegment, start: number, depth: number): CloudDetection {
@@ -1125,15 +1106,10 @@ function inspectShellInvocation(shellName: string, segment: CommandSegment, star
     if (hit) return hit;
   }
   const readsStdin = hasFdRcfile || (!hasDashC && (i >= words.length || hasDashS || isStdinOrFdPath(decodeWord(words[i], preUnquoted))));
-  if (!readsStdin) return null;
-  for (const script of stdinScripts) {
-    const hit = detectCloudCliInvocation(script, depth + 1, childArith);
-    if (hit) return hit;
-  }
-  return null;
+  return readsStdin ? inspectScripts(stdinScripts, depth + 1, childArith) : null;
 }
 
-function inspectCommandSegment(segment: CommandSegment, depth: number): CloudDetection {
+function inspectCommandSegment(segment: CommandSegment, depth: number, inheritedStdin?: string[]): CloudDetection {
   const { words, preUnquoted } = segment;
   let i = 0;
   while (i < words.length) {
@@ -1142,6 +1118,12 @@ function inspectCommandSegment(segment: CommandSegment, depth: number): CloudDet
     if (ENV_ASSIGN_RE.test(unquoted) || (!preUnquoted && SHELL_PREFIX_KEYWORDS.has(stripLineContinuations(raw)))) {
       i += 1;
       continue;
+    }
+    if (unquoted === "." || unquoted === "source") {
+      const next = i + 1;
+      const argIdx = next < words.length && decodeWord(words[next], preUnquoted) === "--" ? next + 1 : next;
+      if (argIdx >= words.length || !isStdinOrFdPath(decodeWord(words[argIdx], preUnquoted))) return null;
+      return inspectScripts(segment.stdinScripts, depth + 1);
     }
     const slash = unquoted.lastIndexOf("/");
     const base = (slash >= 0 ? unquoted.slice(slash + 1) : unquoted).toLowerCase();
@@ -1160,10 +1142,8 @@ function inspectCommandSegment(segment: CommandSegment, depth: number): CloudDet
       const sub = pre.nextIdx < words.length ? decodeWord(words[pre.nextIdx], preUnquoted) : "";
       const isExec = isNpm ? sub === "exec" || sub === "x" : sub === "exec" || sub === "dlx";
       if (!isExec) return null;
-      for (const script of preScripts) {
-        const hit = detectCloudCliInvocation(script, depth + 1);
-        if (hit) return hit;
-      }
+      const preHit = inspectScripts(preScripts, depth + 1);
+      if (preHit) return preHit;
       const res = unwrapWrapper(segment, pre.nextIdx + 1, NPX_SPEC, depth);
       if (res.detected) return res.detected;
       i = res.nextIdx;
@@ -1173,6 +1153,11 @@ function inspectCommandSegment(segment: CommandSegment, depth: number): CloudDet
     if (!spec) return null;
     const res = unwrapWrapper(segment, i + 1, spec, depth);
     if (res.detected) return res.detected;
+    if (base === "exec" && res.nextIdx >= words.length && inheritedStdin) {
+      for (const script of segment.stdinScripts) {
+        if (!inheritedStdin.includes(script)) inheritedStdin.push(script);
+      }
+    }
     i = res.nextIdx;
   }
   return null;
@@ -1186,12 +1171,8 @@ export function detectCloudCliInvocation(command: string, depth = 0, arithMode: 
   for (const segment of segments) {
     const target =
       compoundStdinScripts.length > 0 ? { ...segment, stdinScripts: [...segment.stdinScripts, ...compoundStdinScripts] } : segment;
-    const hit = inspectCommandSegment(target, depth);
+    const hit = inspectCommandSegment(target, depth, compoundStdinScripts);
     if (hit) return hit;
   }
-  for (const sub of substitutions) {
-    const hit = detectCloudCliInvocation(sub, depth + 1, arithMode);
-    if (hit) return hit;
-  }
-  return ambiguous ? { kind: "ambiguous" } : null;
+  return inspectScripts(substitutions, depth + 1, arithMode) ?? (ambiguous ? { kind: "ambiguous" } : null);
 }
