@@ -5,10 +5,12 @@
 import { posix } from "node:path";
 import {
   ENV_ASSIGN_RE,
+  ENV_DECL_BUILTINS,
   MAX_SHELL_PARSE_DEPTH,
   SHELL_PREFIX_KEYWORDS,
   extractSubstitutions,
   hasUnquotedBraceExpansion,
+  parseArrayLiteralElements,
   stripLineContinuations,
   tokenizeShell,
   unquoteWord,
@@ -26,11 +28,9 @@ const COPROC_COMPOUND_OPENERS: ReadonlySet<string> = new Set([
   "for",
   "select",
   "case",
-  "(",
 ]);
 const SHELL_BINARIES: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh"]);
 const SHELL_LONG_ARG_FLAGS: ReadonlySet<string> = new Set(["--rcfile", "--init-file"]);
-const ENV_DECL_BUILTINS: ReadonlySet<string> = new Set(["export", "declare", "typeset", "readonly", "local"]);
 
 interface WrapperSpec {
   shortArgFlags: ReadonlySet<string>;
@@ -49,6 +49,13 @@ interface InspectContext {
   arithMode?: ArithMode;
   inheritedStdin?: string[];
   hasFdStartupEnv: boolean;
+}
+
+interface WrapperContext {
+  segment: CommandSegment;
+  spec: WrapperSpec;
+  state: InspectContext;
+  deferredScripts?: string[];
 }
 
 const NPM_LONG_FLAGS = [
@@ -158,10 +165,7 @@ function isStdinOrFdPath(rawPath: string): boolean {
   return /^(?:\/?(?:(?:dev\/|proc\/(?:self|\d+)\/)?fd\/\d+|(?:dev\/)?stdin)|\d+)$/.test(posix.normalize(rawPath));
 }
 
-function inspectEnvAssign(assign: string, state: InspectContext): CloudDetection {
-  const m = /^(BASH_ENV|ENV|PROMPT_COMMAND|PS[0124])(?:\[[^\]]*\])?\+?=(.*)$/s.exec(assign);
-  if (!m) return null;
-  const [, name, val] = m;
+function inspectEnvValue(name: string, val: string, state: InspectContext): CloudDetection {
   if (name === "BASH_ENV" || name === "ENV") {
     if (isStdinOrFdPath(val)) state.hasFdStartupEnv = true;
     return null;
@@ -176,6 +180,21 @@ function inspectEnvAssign(assign: string, state: InspectContext): CloudDetection
     hasFdStartupEnv: state.hasFdStartupEnv,
   });
   return hit ?? (extracted.ambiguous ? { kind: "ambiguous" } : null);
+}
+
+function inspectEnvAssign(raw: string, preUnquoted: boolean | undefined, state: InspectContext): CloudDetection {
+  const clean = preUnquoted ? raw : stripLineContinuations(raw);
+  const arrMatch = !preUnquoted ? /^(BASH_ENV|ENV|PROMPT_COMMAND|PS[0124])\+?=(\(.*\))$/s.exec(clean) : null;
+  if (arrMatch) {
+    for (const val of parseArrayLiteralElements(arrMatch[2])) {
+      const hit = inspectEnvValue(arrMatch[1], val, state);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  const decoded = decodeWord(raw, preUnquoted);
+  const m = /^(BASH_ENV|ENV|PROMPT_COMMAND|PS[0124])(?:\[[^\]]*\])?\+?=(.*)$/s.exec(decoded);
+  return m ? inspectEnvValue(m[1], m[2], state) : null;
 }
 
 function readEnvSQuoted(str: string, openIdx: number, quote: "'" | '"'): { text: string; end: number } {
@@ -243,12 +262,10 @@ function splitEnvSplitString(str: string): string[] {
 
 function runScriptFlag(
   script: string,
-  spec: WrapperSpec,
-  segment: CommandSegment,
+  wctx: WrapperContext,
   afterIdx: number,
-  state: InspectContext,
-  deferredScripts?: string[],
 ): { detected: CloudDetection; done: boolean } {
+  const { segment, spec, state, deferredScripts } = wctx;
   if (spec.envSplitMode) {
     if (state.depth + 1 > MAX_SHELL_PARSE_DEPTH) return { detected: { kind: "depth-exceeded" }, done: true };
     for (let j = afterIdx; j < segment.words.length; j += 1) {
@@ -260,7 +277,7 @@ function runScriptFlag(
     ];
     const spliced: CommandSegment = { words: combined, stdinScripts: segment.stdinScripts, preUnquoted: true };
     const envState: InspectContext = { depth: state.depth + 1, hasFdStartupEnv: state.hasFdStartupEnv };
-    const envRes = unwrapWrapper(spliced, 0, WRAPPERS.env, envState);
+    const envRes = unwrapWrapper({ segment: spliced, spec: WRAPPERS.env, state: envState }, 0);
     const tail: CommandSegment = {
       words: combined.slice(envRes.nextIdx),
       stdinScripts: segment.stdinScripts,
@@ -283,26 +300,33 @@ function runScriptFlag(
   return { detected, done: Boolean(detected) };
 }
 
+function consumeWrapperFlagValue(
+  wctx: WrapperContext,
+  idx: number,
+  inlineVal: string | undefined,
+): { detected?: CloudDetection; advance: number; done?: boolean } {
+  const { segment } = wctx;
+  if (inlineVal === undefined && hasBraceWord(segment, idx + 1)) {
+    return { detected: { kind: "ambiguous" }, advance: segment.words.length, done: true };
+  }
+  const script =
+    inlineVal ?? (idx + 1 < segment.words.length ? decodeWord(segment.words[idx + 1], segment.preUnquoted) : "");
+  const advance = inlineVal !== undefined ? 1 : 2;
+  const run = runScriptFlag(script, wctx, idx + advance);
+  return run.done ? { detected: run.detected, advance: segment.words.length, done: true } : { advance };
+}
+
 function scanShortCluster(
-  segment: CommandSegment,
+  wctx: WrapperContext,
   idx: number,
   w: string,
-  spec: WrapperSpec,
-  state: InspectContext,
-  deferredScripts?: string[],
 ): { detected?: CloudDetection; advance: number; done?: boolean } {
+  const { segment, spec } = wctx;
   for (let k = 1; k < w.length; k += 1) {
     const ch = w[k];
     if (spec.shortScriptFlags?.has(ch)) {
       const rest = w.slice(k + 1);
-      if (!rest && hasBraceWord(segment, idx + 1)) {
-        return { detected: { kind: "ambiguous" }, advance: segment.words.length, done: true };
-      }
-      const script =
-        rest || (idx + 1 < segment.words.length ? decodeWord(segment.words[idx + 1], segment.preUnquoted) : "");
-      const advance = rest ? 1 : 2;
-      const run = runScriptFlag(script, spec, segment, idx + advance, state, deferredScripts);
-      return run.done ? { detected: run.detected, advance: segment.words.length, done: true } : { advance };
+      return consumeWrapperFlagValue(wctx, idx, rest || undefined);
     }
     if (spec.shortArgFlags.has(ch)) {
       const advance = k + 1 < w.length ? 1 : 2;
@@ -316,41 +340,27 @@ function scanShortCluster(
 }
 
 function stepLongWrapperFlag(
-  segment: CommandSegment,
+  wctx: WrapperContext,
   idx: number,
   w: string,
-  spec: WrapperSpec,
-  state: InspectContext,
-  deferredScripts?: string[],
 ): { detected?: CloudDetection; advance: number; done?: boolean } {
-  const { words, preUnquoted } = segment;
+  const { segment, spec } = wctx;
   const eq = w.indexOf("=");
   const flag = eq >= 0 ? w.slice(0, eq) : w;
   if (spec.longScriptFlags?.has(flag)) {
-    if (eq === -1 && hasBraceWord(segment, idx + 1)) {
-      return { detected: { kind: "ambiguous" }, advance: words.length, done: true };
-    }
-    const script = eq >= 0 ? w.slice(eq + 1) : idx + 1 < words.length ? decodeWord(words[idx + 1], preUnquoted) : "";
-    const advance = eq >= 0 ? 1 : 2;
-    const run = runScriptFlag(script, spec, segment, idx + advance, state, deferredScripts);
-    return run.done ? { detected: run.detected, advance: words.length, done: true } : { advance };
+    return consumeWrapperFlagValue(wctx, idx, eq >= 0 ? w.slice(eq + 1) : undefined);
   }
   if (eq === -1 && spec.longArgFlags.has(flag)) {
     if (hasBraceWord(segment, idx + 1)) {
-      return { detected: { kind: "ambiguous" }, advance: words.length, done: true };
+      return { detected: { kind: "ambiguous" }, advance: segment.words.length, done: true };
     }
     return { advance: 2 };
   }
   return { advance: 1 };
 }
 
-function unwrapWrapper(
-  segment: CommandSegment,
-  start: number,
-  spec: WrapperSpec,
-  state: InspectContext,
-  deferredScripts?: string[],
-): { detected?: CloudDetection; nextIdx: number } {
+function unwrapWrapper(wctx: WrapperContext, start: number): { detected?: CloudDetection; nextIdx: number } {
+  const { segment, spec, state } = wctx;
   const { words, preUnquoted } = segment;
   let i = start;
   let stopFlags = false;
@@ -367,19 +377,19 @@ function unwrapWrapper(
       continue;
     }
     if (!stopFlags && w.startsWith("--") && w.length > 2) {
-      const res = stepLongWrapperFlag(segment, i, w, spec, state, deferredScripts);
+      const res = stepLongWrapperFlag(wctx, i, w);
       if (res.detected || res.done) return { detected: res.detected, nextIdx: words.length };
       i += res.advance;
       continue;
     }
     if (!stopFlags && w.startsWith("-") && w.length > 1) {
-      const res = scanShortCluster(segment, i, w, spec, state, deferredScripts);
+      const res = scanShortCluster(wctx, i, w);
       if (res.detected || res.done) return { detected: res.detected, nextIdx: words.length };
       i += res.advance;
       continue;
     }
     if (spec.allowEnvAssign && w.includes("=")) {
-      const hit = inspectEnvAssign(w, state);
+      const hit = inspectEnvAssign(words[i], preUnquoted, state);
       if (hit) return { detected: hit, nextIdx: words.length };
       i += 1;
       continue;
@@ -592,11 +602,13 @@ function inspectPkgManagerExec(
   const isNpm = base === "npm";
   const preScripts: string[] = [];
   const pre = unwrapWrapper(
-    segment,
+    {
+      segment,
+      spec: isNpm ? NPM_PRE_SPEC : PKG_MANAGER_PRE_SPEC,
+      state,
+      deferredScripts: isNpm ? preScripts : undefined,
+    },
     start,
-    isNpm ? NPM_PRE_SPEC : PKG_MANAGER_PRE_SPEC,
-    state,
-    isNpm ? preScripts : undefined,
   );
   if (pre.detected) return { detected: pre.detected, nextIdx: null };
   const sub = pre.nextIdx < segment.words.length ? decodeWord(segment.words[pre.nextIdx], segment.preUnquoted) : "";
@@ -608,7 +620,7 @@ function inspectPkgManagerExec(
     hasFdStartupEnv: state.hasFdStartupEnv,
   });
   if (preHit) return { detected: preHit, nextIdx: null };
-  const res = unwrapWrapper(segment, pre.nextIdx + 1, NPX_SPEC, state);
+  const res = unwrapWrapper({ segment, spec: NPX_SPEC, state }, pre.nextIdx + 1);
   return { detected: res.detected, nextIdx: res.nextIdx };
 }
 
@@ -624,7 +636,7 @@ function inspectSourceBuiltin(segment: CommandSegment, start: number, state: Ins
 function inspectEnvDeclBuiltin(segment: CommandSegment, start: number, state: InspectContext): CloudDetection {
   for (let j = start; j < segment.words.length; j += 1) {
     if (hasBraceWord(segment, j)) return { kind: "ambiguous" };
-    const hit = inspectEnvAssign(decodeWord(segment.words[j], segment.preUnquoted), state);
+    const hit = inspectEnvAssign(segment.words[j], segment.preUnquoted, state);
     if (hit) return hit;
   }
   return null;
@@ -638,7 +650,7 @@ function inspectCommandSegment(segment: CommandSegment, state: InspectContext): 
     const raw = words[i];
     const unquoted = decodeWord(raw, preUnquoted);
     if (ENV_ASSIGN_RE.test(unquoted)) {
-      const hit = inspectEnvAssign(unquoted, segState);
+      const hit = inspectEnvAssign(raw, preUnquoted, segState);
       if (hit) return hit;
       i += 1;
       continue;
@@ -677,7 +689,7 @@ function inspectCommandSegment(segment: CommandSegment, state: InspectContext): 
     }
     const spec = WRAPPERS[base];
     if (!spec) return null;
-    const res = unwrapWrapper(segment, i + 1, spec, segState);
+    const res = unwrapWrapper({ segment, spec, state: segState }, i + 1);
     if (res.detected) return res.detected;
     if (base === "exec" && res.nextIdx >= words.length && state.inheritedStdin) {
       for (const s of segment.stdinScripts) {

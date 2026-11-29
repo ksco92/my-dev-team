@@ -1027,6 +1027,25 @@ await test("default ask mode fails closed without UI on run_agent(claude/agy) an
     ["claude", "PS4='$(claude)'; set -x; :"],
     ["claude", 'PROMPT_COMMAND="claude -p hi" bash -i </dev/null'],
     ["claude", 'env PROMPT_COMMAND="claude -p hi" bash -i </dev/null'],
+    ["claude", "(( $# << 1 ))\nclaude -p hi\n1"],
+    ["claude", "if (( $# << 1 )); then\nclaude -p hi\n1\nfi"],
+    ["claude", "(( $\\\n# << 1 ))\nclaude -p hi\n1"],
+    ["claude", "(( 16\\\n#ff << 1 ))\nclaude -p hi\n1"],
+    ["claude", "PROMPT_COMMAND=('claude -p hi')"],
+    ["claude", "PROMPT_COMMAND+=('claude -p hi')"],
+    ["claude", "declare -a PROMPT_COMMAND=('claude -p hi')"],
+    ["claude", "tools=($(claude -p hi))"],
+    ["claude", 'bash -c ": $(: ")" "#"); claude"'],
+    ["claude", 'sh -c ": $(: ")" "#"); claude"'],
+    ["claude", 'bash -c ": ${1:+"}" "#"}; claude"'],
+    ["claude", 'bash <<< ": $(: ")" "#"); claude"'],
+    ["claude", 'trap ": $(: ")" "#"); claude" EXIT'],
+    ["claude", 'npx -c ": $(: ")" "#"); claude"'],
+    ["claude", 'PROMPT_COMMAND=": $(: ")" "#"); claude" bash -i'],
+    ["claude", "FOO=a\rb claude"],
+    ["claude", "exec -a a\rb claude"],
+    ["claude", "env -u a\rb claude"],
+    ["claude", "<<<a\rb claude"],
   ];
   for (const [cli, cmd] of cloudBashCommands) {
     const res = await gatedToolCall({ toolName: "bash", input: { command: cmd } }, noUiCtx);
@@ -1147,6 +1166,10 @@ await test("benign bash commands and heredocs pass without prompting in both ask
     "sudo cp file.{txt,bak}",
     "PS4='+ '",
     "PROMPT_COMMAND='echo ok'",
+    "echo $(( $# << 1 ))",
+    "(( $# > 0 && (1 << 2) )) && echo ok",
+    'tools=(claude agy)\necho "${tools[@]}"',
+    "declare -a tools=(claude agy)",
   ];
   for (const mode of ["ask", "off"]) {
     const { handlers } = createHarness(undefined, mode);
@@ -1464,6 +1487,8 @@ await test("bash detector fails closed on unclosed and cross-shell-ambiguous she
     "source {/dev/fd/0,x} <<< claude",
     "export {BASH_ENV=/dev/fd/0,X=1}; bash -c true <<< claude",
     "clau{d.\\\n.d}e -p hi",
+    'env -u {$( # "\n)FOO,claude}',
+    '$( # "\n){claude,--version}',
   ];
   const uiApprove = makeConfirmCtx(async () => true);
   for (const cmd of ambiguousCommands) {

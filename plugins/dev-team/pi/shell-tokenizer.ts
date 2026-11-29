@@ -20,31 +20,11 @@ interface TokenizedShell {
 
 export const MAX_SHELL_PARSE_DEPTH = 8;
 export const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
-export const SHELL_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([
-  "!",
-  "{",
-  "if",
-  "then",
-  "else",
-  "elif",
-  "do",
-  "while",
-  "until",
-  "coproc",
-]);
 
-const CASE_CMD_POS_KEYWORDS: ReadonlySet<string> = new Set([
-  "!",
-  "{",
-  "if",
-  "then",
-  "else",
-  "elif",
-  "do",
-  "while",
-  "until",
-  "time",
-]);
+const COMMON_CMD_POS_KEYWORDS = ["!", "{", "if", "then", "else", "elif", "do", "while", "until"] as const;
+export const SHELL_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([...COMMON_CMD_POS_KEYWORDS, "coproc"]);
+const CASE_CMD_POS_KEYWORDS: ReadonlySet<string> = new Set([...COMMON_CMD_POS_KEYWORDS, "time"]);
+export const ENV_DECL_BUILTINS: ReadonlySet<string> = new Set(["export", "declare", "typeset", "readonly", "local"]);
 const COMPOUND_CLOSERS: ReadonlySet<string> = new Set(["}", "fi", "done", "esac"]);
 
 const ANSI_C_SIMPLE: Readonly<Record<string, string>> = {
@@ -64,6 +44,7 @@ const ANSI_C_SIMPLE: Readonly<Record<string, string>> = {
 
 interface ParseContext {
   input: string;
+  nestedDepth: number;
   substitutions?: string[];
   depthExceeded: boolean;
   ambiguous: boolean;
@@ -89,26 +70,16 @@ interface CaseTracker {
   caseStack: CaseFrame[];
 }
 
-interface ScanOptions {
-  input: string;
-  arithMode: ArithMode;
-  startIdx: number;
-  stopOnDepthZero: boolean;
-  captureSubsts: boolean;
-  nestedDepth: number;
-}
-
 interface ScanState {
-  input: string;
   arithMode: ArithMode;
   stopOnDepthZero: boolean;
-  nestedDepth: number;
   ctx: ParseContext;
   segments: CommandSegment[];
   compoundStdinScripts: string[];
   pendingHeredocs: PendingHeredoc[];
   tracker: CaseTracker;
   current: CommandSegment;
+  lastWordEnd: number;
 }
 
 function lineContinuationLen(input: string, idx: number): number {
@@ -238,7 +209,33 @@ function decodeAnsiCSegment(raw: string, openQuoteIdx: number): { text: string; 
   return { text, end: raw[i] === "'" ? i + 1 : i };
 }
 
+function trySkipVerbatimExpansion(raw: string, i: number, inDouble: boolean, scratch: ParseContext): number {
+  const ch = raw[i];
+  if (ch === "$") {
+    const next = nextNonContIdx(raw, i + 1);
+    if (raw[next] === "(" || raw[next] === "{") return stepDollar(i, inDouble, scratch).end;
+  }
+  if (ch === "`") return readBacktick(i, inDouble, scratch).end;
+  return -1;
+}
+
+function unquoteDollarQuote(
+  raw: string,
+  next: number,
+  heredocCtx?: ParseContext,
+): { text: string; end: number; enteredDouble: boolean } {
+  if (heredocCtx) heredocCtx.ambiguous = true;
+  if (raw[next] === "'") {
+    const dec = decodeAnsiCSegment(raw, next);
+    return { text: dec.text, end: dec.end, enteredDouble: false };
+  }
+  return { text: heredocCtx ? "$" : "", end: next + 1, enteredDouble: true };
+}
+
 export function unquoteWord(raw: string, heredocCtx?: ParseContext): string {
+  const scratch: ParseContext | undefined = heredocCtx
+    ? undefined
+    : { input: raw, nestedDepth: 0, depthExceeded: false, ambiguous: false };
   let out = "";
   let inDouble = false;
   let i = 0;
@@ -247,6 +244,14 @@ export function unquoteWord(raw: string, heredocCtx?: ParseContext): string {
     if (cont > 0) {
       i += cont;
       continue;
+    }
+    if (scratch) {
+      const expEnd = trySkipVerbatimExpansion(raw, i, inDouble, scratch);
+      if (expEnd >= 0) {
+        out += raw.slice(i, expEnd);
+        i = expEnd;
+        continue;
+      }
     }
     const ch = raw[i];
     if (inDouble) {
@@ -267,17 +272,10 @@ export function unquoteWord(raw: string, heredocCtx?: ParseContext): string {
       out += raw.slice(i + 1, end > i + 1 && raw[end - 1] === "'" ? end - 1 : end);
       i = end;
     } else if (ch === "$" && (raw[nextNonContIdx(raw, i + 1)] === "'" || raw[nextNonContIdx(raw, i + 1)] === '"')) {
-      const next = nextNonContIdx(raw, i + 1);
-      if (heredocCtx) heredocCtx.ambiguous = true;
-      if (raw[next] === "'") {
-        const dec = decodeAnsiCSegment(raw, next);
-        out += dec.text;
-        i = dec.end;
-      } else {
-        if (heredocCtx) out += "$";
-        inDouble = true;
-        i = next + 1;
-      }
+      const dq = unquoteDollarQuote(raw, nextNonContIdx(raw, i + 1), heredocCtx);
+      out += dq.text;
+      if (dq.enteredDouble) inDouble = true;
+      i = dq.end;
     } else if (ch === '"') {
       inDouble = true;
       i += 1;
@@ -294,39 +292,26 @@ export function unquoteWord(raw: string, heredocCtx?: ParseContext): string {
 
 export function hasUnquotedBraceExpansion(raw: string): boolean {
   const s = stripLineContinuations(raw);
+  const scratch: ParseContext = { input: s, nestedDepth: 0, depthExceeded: false, ambiguous: false };
   let inDouble = false;
   let braceDepth = 0;
   const hasExp: boolean[] = [];
   let i = 0;
   while (i < s.length) {
+    const step = stepQuotedOrSubst(i, inDouble, inDouble, scratch);
+    if (step) {
+      inDouble = step.inDouble;
+      i = step.end;
+      continue;
+    }
     const ch = s[i];
-    if (ch === "\\" && i + 1 < s.length) {
-      i += 2;
-      continue;
-    }
-    if (inDouble) {
-      if (ch === '"') inDouble = false;
-      i += 1;
-      continue;
-    }
     if (ch === "'") {
       i = skipSingleQuoted(s, i);
       continue;
     }
     if (ch === '"') {
       inDouble = true;
-      i += 1;
-      continue;
-    }
-    if (ch === "$" && s[i + 1] === "'") {
-      i = skipAnsiCSingleQuoted(s, i + 1);
-      continue;
-    }
-    if (ch === "$" && s[i + 1] === "{") {
-      i = skipParamExpansion(i + 1, false, { input: s, depthExceeded: false, ambiguous: false }, 0);
-      continue;
-    }
-    if (ch === "{") {
+    } else if (ch === "{") {
       braceDepth += 1;
       hasExp.push(false);
     } else if (ch === "}" && braceDepth > 0) {
@@ -403,7 +388,6 @@ function stepQuotedOrSubst(
   inDouble: boolean,
   dollarInDouble: boolean,
   ctx: ParseContext,
-  nestedDepth: number,
 ): { end: number; inDouble: boolean } | null {
   const { input } = ctx;
   const cont = lineContinuationLen(input, i);
@@ -411,7 +395,7 @@ function stepQuotedOrSubst(
   const ch = input[i];
   if (ch === "\\" && i + 1 < input.length) return { end: i + 2, inDouble };
   if (ch === "$") {
-    const step = stepDollar(i, dollarInDouble, ctx, nestedDepth);
+    const step = stepDollar(i, dollarInDouble, ctx);
     return { end: step.end, inDouble: inDouble || step.enteredDouble };
   }
   if (ch === "`") {
@@ -423,26 +407,30 @@ function stepQuotedOrSubst(
   return null;
 }
 
-function skipArithExpr(
-  secondOpenIdx: number,
-  ctx: ParseContext,
-  nestedDepth: number,
-): { closed: boolean; closeStart: number; end: number } {
+function skipArithExpr(secondOpenIdx: number, ctx: ParseContext): { closed: boolean; closeStart: number; end: number } {
   const { input } = ctx;
   let parenDepth = 0;
   let inDouble = false;
+  let prevNonCont = "";
   let i = secondOpenIdx + 1;
   while (i < input.length) {
-    const step = stepQuotedOrSubst(i, inDouble, inDouble, ctx, nestedDepth);
+    const cont = lineContinuationLen(input, i);
+    if (cont > 0) {
+      i += cont;
+      continue;
+    }
+    const step = stepQuotedOrSubst(i, inDouble, inDouble, ctx);
     if (step) {
       inDouble = step.inDouble;
+      prevNonCont = "";
       i = step.end;
       continue;
     }
     const ch = input[i];
-    if (ch === "#" && (i === secondOpenIdx + 1 || !/[0-9A-Za-z_]/.test(input[i - 1]))) {
+    if (ch === "#" && !/[0-9A-Za-z_]/.test(prevNonCont)) {
       return { closed: false, closeStart: i, end: i };
     }
+    prevNonCont = ch;
     if (ch === "'") {
       ctx.ambiguous = true;
       i += 1;
@@ -469,16 +457,17 @@ function skipArithExpr(
   return { closed: false, closeStart: i, end: i };
 }
 
-function trySkipArithCompound(openParenIdx: number, ctx: ParseContext, nestedDepth: number, captureInner = false): number {
+function trySkipArithCompound(openParenIdx: number, ctx: ParseContext, captureInner = false): number {
   const next = nextNonContIdx(ctx.input, openParenIdx + 1);
   if (ctx.input[next] !== "(") return -1;
   const scratch: ParseContext = {
     input: ctx.input,
+    nestedDepth: ctx.nestedDepth,
     substitutions: ctx.substitutions ? [] : undefined,
     depthExceeded: false,
     ambiguous: false,
   };
-  const arith = skipArithExpr(next, scratch, nestedDepth);
+  const arith = skipArithExpr(next, scratch);
   if (arith.closed || arith.end >= ctx.input.length) {
     if (scratch.substitutions && ctx.substitutions) ctx.substitutions.push(...scratch.substitutions);
     if (scratch.depthExceeded) ctx.depthExceeded = true;
@@ -489,40 +478,44 @@ function trySkipArithCompound(openParenIdx: number, ctx: ParseContext, nestedDep
   return arith.end;
 }
 
-function stepDollar(
-  dollarIdx: number,
-  inDouble: boolean,
-  ctx: ParseContext,
-  nestedDepth: number,
-): { end: number; enteredDouble: boolean } {
+function stepDollar(dollarIdx: number, inDouble: boolean, ctx: ParseContext): { end: number; enteredDouble: boolean } {
   const { input } = ctx;
   const next = nextNonContIdx(input, dollarIdx + 1);
+  if (input[next] === "#") return { end: next + 1, enteredDouble: false };
   if (input[next] === "(" || input[next] === "{") {
-    if (nestedDepth >= MAX_SHELL_PARSE_DEPTH) {
+    if (ctx.nestedDepth >= MAX_SHELL_PARSE_DEPTH) {
       ctx.depthExceeded = true;
       return { end: input.length, enteredDouble: false };
     }
+    ctx.nestedDepth += 1;
+    let end: number;
     if (input[next] === "(") {
-      const arithEnd = trySkipArithCompound(next, ctx, nestedDepth + 1);
-      if (arithEnd >= 0) return { end: arithEnd, enteredDouble: false };
-      const sub = readCommandSubst(next, ctx, nestedDepth + 1);
-      ctx.substitutions?.push(sub.content);
-      return { end: sub.end, enteredDouble: false };
+      const arithEnd = trySkipArithCompound(next, ctx);
+      if (arithEnd >= 0) {
+        end = arithEnd;
+      } else {
+        const sub = readCommandSubst(next, ctx);
+        ctx.substitutions?.push(sub.content);
+        end = sub.end;
+      }
+    } else {
+      end = skipParamExpansion(next, inDouble, ctx);
     }
-    return { end: skipParamExpansion(next, inDouble, ctx, nestedDepth + 1), enteredDouble: false };
+    ctx.nestedDepth -= 1;
+    return { end, enteredDouble: false };
   }
   if (!inDouble && input[next] === "'") return { end: skipAnsiCSingleQuoted(input, next, ctx), enteredDouble: false };
   if (!inDouble && input[next] === '"') return { end: next + 1, enteredDouble: true };
   return { end: dollarIdx + 1, enteredDouble: false };
 }
 
-function skipParamExpansion(openBraceIdx: number, outerDouble: boolean, ctx: ParseContext, nestedDepth: number): number {
+function skipParamExpansion(openBraceIdx: number, outerDouble: boolean, ctx: ParseContext): number {
   const { input } = ctx;
   let inDouble = false;
   let inSingle = false;
   let i = openBraceIdx + 1;
   while (i < input.length) {
-    const step = stepQuotedOrSubst(i, inDouble, outerDouble || inDouble, ctx, nestedDepth);
+    const step = stepQuotedOrSubst(i, inDouble, outerDouble || inDouble, ctx);
     if (step) {
       inDouble = step.inDouble;
       i = step.end;
@@ -551,22 +544,16 @@ function skipParamExpansion(openBraceIdx: number, outerDouble: boolean, ctx: Par
   return i;
 }
 
-function queueHeredoc(
-  afterOpIdx: number,
-  stripTabs: boolean,
-  pendingHeredocs: PendingHeredoc[],
-  targetScripts: string[],
-  ctx: ParseContext,
-  nestedDepth: number,
-): number {
+function queueHeredoc(afterOpIdx: number, stripTabs: boolean, targetScripts: string[], st: ScanState): number {
+  const { ctx } = st;
   const i = skipHorizontalSpace(ctx.input, afterOpIdx);
-  const delimCtx: ParseContext = { input: ctx.input, depthExceeded: false, ambiguous: false };
-  const delimWord = readShellWord(i, delimCtx, nestedDepth);
+  const delimCtx: ParseContext = { input: ctx.input, nestedDepth: ctx.nestedDepth, depthExceeded: false, ambiguous: false };
+  const delimWord = readShellWord(i, delimCtx);
   if (delimCtx.ambiguous) ctx.ambiguous = true;
   if (delimWord.raw.length > 0) {
     const cleanRaw = stripLineContinuations(delimWord.raw);
     const delimiter = unquoteWord(cleanRaw, ctx);
-    pendingHeredocs.push({ delimiter, quoted: /['"\\]/.test(cleanRaw), stripTabs, targetScripts });
+    st.pendingHeredocs.push({ delimiter, quoted: /['"\\]/.test(cleanRaw), stripTabs, targetScripts });
   }
   return delimWord.end;
 }
@@ -655,26 +642,25 @@ function stepCaseOperator(
   return { end: i, flush: false, handled: false };
 }
 
-function readCommandSubst(openParenIdx: number, outerCtx: ParseContext, nestedDepth = 0): { content: string; end: number } {
-  const res = scanShell({
+function readCommandSubst(openParenIdx: number, outerCtx: ParseContext): { content: string; end: number } {
+  const innerCtx: ParseContext = {
     input: outerCtx.input,
-    arithMode: "arith",
-    startIdx: openParenIdx + 1,
-    stopOnDepthZero: true,
-    captureSubsts: false,
-    nestedDepth,
-  });
-  if (res.depthExceeded) outerCtx.depthExceeded = true;
-  if (res.ambiguous) outerCtx.ambiguous = true;
+    nestedDepth: outerCtx.nestedDepth,
+    depthExceeded: false,
+    ambiguous: false,
+  };
+  const res = scanShell(innerCtx, "arith", openParenIdx + 1, true);
+  if (innerCtx.depthExceeded) outerCtx.depthExceeded = true;
+  if (innerCtx.ambiguous) outerCtx.ambiguous = true;
   return { content: outerCtx.input.slice(openParenIdx + 1, res.closed ? res.end - 1 : res.end), end: res.end };
 }
 
-function readShellWord(start: number, ctx: ParseContext, nestedDepth: number): { raw: string; end: number } {
+function readShellWord(start: number, ctx: ParseContext): { raw: string; end: number } {
   const { input } = ctx;
   let inDouble = false;
   let i = start;
   while (i < input.length) {
-    const step = stepQuotedOrSubst(i, inDouble, inDouble, ctx, nestedDepth);
+    const step = stepQuotedOrSubst(i, inDouble, inDouble, ctx);
     if (step) {
       inDouble = step.inDouble;
       i = step.end;
@@ -682,11 +668,13 @@ function readShellWord(start: number, ctx: ParseContext, nestedDepth: number): {
     }
     const ch = input[i];
     if ((ch === "<" || ch === ">") && input[i + 1] === "(") {
-      if (nestedDepth >= MAX_SHELL_PARSE_DEPTH) {
+      if (ctx.nestedDepth >= MAX_SHELL_PARSE_DEPTH) {
         ctx.depthExceeded = true;
         return { raw: input.slice(start, input.length), end: input.length };
       }
-      const sub = readCommandSubst(i + 1, ctx, nestedDepth + 1);
+      ctx.nestedDepth += 1;
+      const sub = readCommandSubst(i + 1, ctx);
+      ctx.nestedDepth -= 1;
       ctx.substitutions?.push(sub.content);
       i = sub.end;
     } else if (ch === "'") {
@@ -694,7 +682,7 @@ function readShellWord(start: number, ctx: ParseContext, nestedDepth: number): {
     } else if (ch === '"') {
       inDouble = true;
       i += 1;
-    } else if (/[ \t\r\n;|&()<>]/.test(ch)) {
+    } else if (/[ \t\n;|&()<>]/.test(ch)) {
       break;
     } else {
       i += 1;
@@ -704,9 +692,69 @@ function readShellWord(start: number, ctx: ParseContext, nestedDepth: number): {
   return { raw: input.slice(start, i), end: i };
 }
 
+function scanArrayLiteral(
+  openParenIdx: number,
+  ctx: ParseContext,
+): { elements: string[]; end: number; closed: boolean } {
+  const { input } = ctx;
+  const elements: string[] = [];
+  let i = openParenIdx + 1;
+  while (i < input.length) {
+    i = skipHorizontalSpace(input, i);
+    if (i >= input.length) break;
+    const ch = input[i];
+    if (ch === "\n") {
+      i += 1;
+      continue;
+    }
+    if (ch === "#") {
+      const nl = input.indexOf("\n", i);
+      i = nl === -1 ? input.length : nl;
+      continue;
+    }
+    if (ch === ")") return { elements, end: i + 1, closed: true };
+    const word = readShellWord(i, ctx);
+    if (word.raw) elements.push(word.raw);
+    if (word.end <= i) {
+      ctx.ambiguous = true;
+      i += 1;
+    } else {
+      i = word.end;
+    }
+  }
+  ctx.ambiguous = true;
+  return { elements, end: i, closed: false };
+}
+
+export function parseArrayLiteralElements(rawParens: string): string[] {
+  const ctx: ParseContext = { input: rawParens, nestedDepth: 0, depthExceeded: false, ambiguous: false };
+  return scanArrayLiteral(0, ctx).elements.map((el) => unquoteWord(el.replace(/^\[[^\]]*\]\+?=/, "")));
+}
+
+function isArrayAssignTarget(i: number, st: ScanState): boolean {
+  const { words } = st.current;
+  if (words.length === 0 || st.lastWordEnd !== i) return false;
+  const last = stripLineContinuations(words[words.length - 1]);
+  if (!/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(last) || !last.endsWith("=")) return false;
+  let seenDecl = false;
+  for (let k = 0; k < words.length - 1; k += 1) {
+    if (seenDecl) continue;
+    const clean = stripLineContinuations(words[k]);
+    const w = unquoteWord(words[k]);
+    if (ENV_ASSIGN_RE.test(w) || SHELL_PREFIX_KEYWORDS.has(clean)) continue;
+    if (ENV_DECL_BUILTINS.has(w)) {
+      seenDecl = true;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
 function processUnquotedHeredoc(body: string, parentCtx: ParseContext): string {
   const bodyCtx: ParseContext = {
     input: body,
+    nestedDepth: 0,
     substitutions: parentCtx.substitutions,
     depthExceeded: false,
     ambiguous: false,
@@ -724,7 +772,7 @@ function processUnquotedHeredoc(body: string, parentCtx: ParseContext): string {
       out += body[i + 1];
       i += 2;
     } else if (ch === "$") {
-      const end = stepDollar(i, true, bodyCtx, 0).end;
+      const end = stepDollar(i, true, bodyCtx).end;
       out += body.slice(i, end);
       i = end;
     } else if (ch === "`") {
@@ -743,7 +791,7 @@ function processUnquotedHeredoc(body: string, parentCtx: ParseContext): string {
 }
 
 export function extractSubstitutions(text: string): { substitutions: string[]; depthExceeded: boolean; ambiguous: boolean } {
-  const ctx: ParseContext = { input: text, substitutions: [], depthExceeded: false, ambiguous: false };
+  const ctx: ParseContext = { input: text, nestedDepth: 0, substitutions: [], depthExceeded: false, ambiguous: false };
   processUnquotedHeredoc(text, ctx);
   return { substitutions: ctx.substitutions!, depthExceeded: ctx.depthExceeded, ambiguous: ctx.ambiguous };
 }
@@ -778,15 +826,16 @@ function consumeHeredocs(start: number, queue: PendingHeredoc[], ctx: ParseConte
 }
 
 function consumeRedirection(afterOpIdx: number, op: string, st: ScanState): number {
+  const { input } = st.ctx;
   const isCompound =
     st.current.words.length === 0 || COMPOUND_CLOSERS.has(stripLineContinuations(st.current.words[0]));
   const targetScripts = isCompound ? st.compoundStdinScripts : st.current.stdinScripts;
   if (op === "<<" || op === "<<-") {
-    return queueHeredoc(afterOpIdx, op.endsWith("-"), st.pendingHeredocs, targetScripts, st.ctx, st.nestedDepth);
+    return queueHeredoc(afterOpIdx, op.endsWith("-"), targetScripts, st);
   }
-  const i = skipHorizontalSpace(st.input, afterOpIdx);
-  if (i >= st.input.length || /[ \t\r\n;|&()]/.test(st.input[i])) return i;
-  const target = readShellWord(i, st.ctx, st.nestedDepth);
+  const i = skipHorizontalSpace(input, afterOpIdx);
+  if (i >= input.length || /[ \t\n;|&()]/.test(input[i])) return i;
+  const target = readShellWord(i, st.ctx);
   if (op === "<<<" && target.raw) targetScripts.push(unquoteWord(target.raw));
   return target.end;
 }
@@ -794,6 +843,7 @@ function consumeRedirection(afterOpIdx: number, op: string, st: ScanState): numb
 function flushSegment(st: ScanState): void {
   if (st.current.words.length > 0) st.segments.push(st.current);
   st.current = { words: [], stdinScripts: [] };
+  st.lastWordEnd = -1;
 }
 
 function flushCommand(st: ScanState): void {
@@ -803,7 +853,8 @@ function flushCommand(st: ScanState): void {
 }
 
 function stepShellOperator(i: number, st: ScanState, wasEmptyParen: boolean): number | null {
-  const { input, tracker, ctx } = st;
+  const { tracker, ctx } = st;
+  const { input } = ctx;
   const ch = input[i];
   if (ch === "\n") {
     flushCommand(st);
@@ -825,10 +876,14 @@ function stepShellOperator(i: number, st: ScanState, wasEmptyParen: boolean): nu
     if (caseStep.flush) flushSegment(st);
     return caseStep.end;
   }
+  if (ch === "(" && isArrayAssignTarget(i, st)) {
+    const arr = scanArrayLiteral(i, ctx);
+    st.current.words[st.current.words.length - 1] += input.slice(i, arr.end);
+    st.lastWordEnd = arr.end;
+    return arr.end;
+  }
   const arithEnd =
-    ch === "(" && st.arithMode !== "subshell"
-      ? trySkipArithCompound(i, ctx, st.nestedDepth, st.arithMode === "both")
-      : -1;
+    ch === "(" && st.arithMode !== "subshell" ? trySkipArithCompound(i, ctx, st.arithMode === "both") : -1;
   if (arithEnd >= 0) {
     flushSegment(st);
     tracker.inCmdPos = false;
@@ -852,48 +907,39 @@ function stepShellOperator(i: number, st: ScanState, wasEmptyParen: boolean): nu
   return null;
 }
 
-function createScanState(opts: ScanOptions): ScanState {
-  const ctx: ParseContext = {
-    input: opts.input,
-    substitutions: opts.captureSubsts ? [] : undefined,
-    depthExceeded: false,
-    ambiguous: false,
-  };
-  const tracker: CaseTracker = {
-    depth: opts.stopOnDepthZero ? 1 : 0,
-    inCmdPos: true,
-    expectFuncName: false,
-    emptyParen: false,
-    caseStack: [],
-  };
+function createScanState(ctx: ParseContext, arithMode: ArithMode, stopOnDepthZero: boolean): ScanState {
   return {
-    input: opts.input,
-    arithMode: opts.arithMode,
-    stopOnDepthZero: opts.stopOnDepthZero,
-    nestedDepth: opts.nestedDepth,
+    arithMode,
+    stopOnDepthZero,
     ctx,
     segments: [],
     compoundStdinScripts: [],
     pendingHeredocs: [],
-    tracker,
+    tracker: {
+      depth: stopOnDepthZero ? 1 : 0,
+      inCmdPos: true,
+      expectFuncName: false,
+      emptyParen: false,
+      caseStack: [],
+    },
     current: { words: [], stdinScripts: [] },
+    lastWordEnd: -1,
   };
 }
 
-function scanShell(opts: ScanOptions): TokenizedShell & { end: number; closed: boolean } {
-  const { input, stopOnDepthZero } = opts;
-  const st = createScanState(opts);
-  const { ctx } = st;
-  let i = opts.startIdx;
+function scanShell(
+  ctx: ParseContext,
+  arithMode: ArithMode,
+  startIdx: number,
+  stopOnDepthZero: boolean,
+): TokenizedShell & { end: number; closed: boolean } {
+  const { input } = ctx;
+  const st = createScanState(ctx, arithMode, stopOnDepthZero);
+  let i = startIdx;
   while (i < input.length && (!stopOnDepthZero || st.tracker.depth > 0)) {
     i = skipHorizontalSpace(input, i);
     if (i >= input.length) break;
-    const ch = input[i];
-    if (ch === "\r") {
-      i += 1;
-      continue;
-    }
-    if (ch === "#") {
+    if (input[i] === "#") {
       const nl = input.indexOf("\n", i);
       i = nl === -1 ? input.length : nl;
       continue;
@@ -905,9 +951,12 @@ function scanShell(opts: ScanOptions): TokenizedShell & { end: number; closed: b
       i = opEnd;
       continue;
     }
-    const word = readShellWord(i, ctx, opts.nestedDepth);
+    const word = readShellWord(i, ctx);
     if (word.raw) {
-      if (!isInCasePattern(st.tracker)) st.current.words.push(word.raw);
+      if (!isInCasePattern(st.tracker)) {
+        st.current.words.push(word.raw);
+        st.lastWordEnd = word.end;
+      }
       const clean = stripLineContinuations(word.raw);
       advanceCaseWord(st.tracker, /['"\\$`]/.test(clean) ? "" : clean);
     }
@@ -929,12 +978,6 @@ function scanShell(opts: ScanOptions): TokenizedShell & { end: number; closed: b
 }
 
 export function tokenizeShell(input: string, arithMode: ArithMode): TokenizedShell {
-  return scanShell({
-    input,
-    arithMode,
-    startIdx: 0,
-    stopOnDepthZero: false,
-    captureSubsts: true,
-    nestedDepth: 0,
-  });
+  const ctx: ParseContext = { input, nestedDepth: 0, substitutions: [], depthExceeded: false, ambiguous: false };
+  return scanShell(ctx, arithMode, 0, false);
 }
