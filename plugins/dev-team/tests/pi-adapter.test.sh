@@ -1046,6 +1046,23 @@ await test("default ask mode fails closed without UI on run_agent(claude/agy) an
     ["claude", "exec -a a\rb claude"],
     ["claude", "env -u a\rb claude"],
     ["claude", "<<<a\rb claude"],
+    ["claude", "[[ a == a || case = in ]]\nclaude -p hi\necho esac"],
+    ["claude", "[[ $(claude -p hi) == ok ]]"],
+    ["claude", "a[b[0]]=1 claude -p hi"],
+    ["claude", "a[0 + 1]=1 claude -p hi"],
+    ["claude", "PS4[a[0]]='$(claude -p hi)'; set -x; true"],
+    ["claude", "PS4[0 + 0]='$(claude -p hi)'; set -x; true"],
+    ["claude", "PROMPT_COMMAND=([a[0]]='claude -p hi')"],
+    ["claude", 'bash + -c "claude -p hi"'],
+    ["claude", 'sh + -c "claude -p hi"'],
+    ["claude", 'bash + <<< "claude -p hi"'],
+    ["claude", 'BASH_ENV=/dev/fd/3 export BASH_ENV; bash -c true 3<<< "claude -p hi"'],
+    ["claude", 'export BASH_ENV; BASH_ENV=/dev/fd/3 : ; bash -c true 3<<< "claude -p hi"'],
+    ["claude", 'cd /dev/fd && bash ../fd/3 3<<< "claude -p hi"'],
+    ["claude", 'cd /bin && bash ../dev/fd/3 3<<< "claude -p hi"'],
+    ["claude", 'cd /dev/fd && source ../fd/3 3<<< "claude -p hi"'],
+    ["claude", 'cd /bin && BASH_ENV=../dev/fd/3 bash -c true 3<<< "claude -p hi"'],
+    ["claude", 'cd /dev/fd && bash --rcfile ../fd/3 -i -c : 3<<< "claude -p hi"'],
   ];
   for (const [cli, cmd] of cloudBashCommands) {
     const res = await gatedToolCall({ toolName: "bash", input: { command: cmd } }, noUiCtx);
@@ -1170,6 +1187,7 @@ await test("benign bash commands and heredocs pass without prompting in both ask
     "(( $# > 0 && (1 << 2) )) && echo ok",
     'tools=(claude agy)\necho "${tools[@]}"',
     "declare -a tools=(claude agy)",
+    "[[ a == a && claude == claude ]] && echo ok",
   ];
   for (const mode of ["ask", "off"]) {
     const { handlers } = createHarness(undefined, mode);
@@ -1489,6 +1507,9 @@ await test("bash detector fails closed on unclosed and cross-shell-ambiguous she
     "clau{d.\\\n.d}e -p hi",
     'env -u {$( # "\n)FOO,claude}',
     '$( # "\n){claude,--version}',
+    "$( # '\n)clau{d.\\\n.d}e -p hi",
+    "$(: \"'\")clau{d.\\\n.d}e -p hi",
+    "[[ a == b",
   ];
   const uiApprove = makeConfirmCtx(async () => true);
   for (const cmd of ambiguousCommands) {

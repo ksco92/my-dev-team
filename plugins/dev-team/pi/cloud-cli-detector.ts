@@ -4,12 +4,12 @@
 
 import { posix } from "node:path";
 import {
-  ENV_ASSIGN_RE,
   ENV_DECL_BUILTINS,
   MAX_SHELL_PARSE_DEPTH,
   SHELL_PREFIX_KEYWORDS,
   extractSubstitutions,
   hasUnquotedBraceExpansion,
+  matchAssignPrefix,
   parseArrayLiteralElements,
   stripLineContinuations,
   tokenizeShell,
@@ -159,10 +159,22 @@ function hasBraceWord(segment: CommandSegment, idx: number): boolean {
   return !segment.preUnquoted && idx < segment.words.length && hasUnquotedBraceExpansion(segment.words[idx]);
 }
 
+const INSPECTED_ENV_VARS: ReadonlySet<string> = new Set([
+  "BASH_ENV",
+  "ENV",
+  "PROMPT_COMMAND",
+  "PS0",
+  "PS1",
+  "PS2",
+  "PS4",
+]);
+
 function isStdinOrFdPath(rawPath: string): boolean {
   if (!rawPath) return false;
   if (rawPath === "-") return true;
-  return /^(?:\/?(?:(?:dev\/|proc\/(?:self|\d+)\/)?fd\/\d+|(?:dev\/)?stdin)|\d+)$/.test(posix.normalize(rawPath));
+  return /^(?:(?:\/|(?:\.\.\/)+)?(?:(?:dev\/|proc\/(?:self|thread-self|\d+)\/)?fd\/\d+|(?:dev\/)?stdin|\d+))$/.test(
+    posix.normalize(rawPath),
+  );
 }
 
 function inspectEnvValue(name: string, val: string, state: InspectContext): CloudDetection {
@@ -193,8 +205,9 @@ function inspectEnvAssign(raw: string, preUnquoted: boolean | undefined, state: 
     return null;
   }
   const decoded = decodeWord(raw, preUnquoted);
-  const m = /^(BASH_ENV|ENV|PROMPT_COMMAND|PS[0124])(?:\[[^\]]*\])?\+?=(.*)$/s.exec(decoded);
-  return m ? inspectEnvValue(m[1], m[2], state) : null;
+  const assign = matchAssignPrefix(decoded);
+  if (!assign || !INSPECTED_ENV_VARS.has(assign.name)) return null;
+  return inspectEnvValue(assign.name, decoded.slice(assign.eqEnd), state);
 }
 
 function readEnvSQuoted(str: string, openIdx: number, quote: "'" | '"'): { text: string; end: number } {
@@ -534,6 +547,10 @@ function parseShellFlags(shellName: string, segment: CommandSegment, start: numb
       i += 1;
       break;
     }
+    if (w === "+") {
+      i += 1;
+      continue;
+    }
     if (w.startsWith("--") && w.length > 2) {
       const eq = w.indexOf("=");
       const flag = eq >= 0 ? w.slice(0, eq) : w;
@@ -649,9 +666,10 @@ function inspectCommandSegment(segment: CommandSegment, state: InspectContext): 
   while (i < words.length) {
     const raw = words[i];
     const unquoted = decodeWord(raw, preUnquoted);
-    if (ENV_ASSIGN_RE.test(unquoted)) {
+    if (matchAssignPrefix(unquoted)) {
       const hit = inspectEnvAssign(raw, preUnquoted, segState);
       if (hit) return hit;
+      if (segState.hasFdStartupEnv) state.hasFdStartupEnv = true;
       i += 1;
       continue;
     }
@@ -698,7 +716,6 @@ function inspectCommandSegment(segment: CommandSegment, state: InspectContext): 
     }
     i = res.nextIdx;
   }
-  if (segState.hasFdStartupEnv) state.hasFdStartupEnv = true;
   return null;
 }
 

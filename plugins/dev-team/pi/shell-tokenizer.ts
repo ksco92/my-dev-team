@@ -19,7 +19,6 @@ interface TokenizedShell {
 }
 
 export const MAX_SHELL_PARSE_DEPTH = 8;
-export const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
 
 const COMMON_CMD_POS_KEYWORDS = ["!", "{", "if", "then", "else", "elif", "do", "while", "until"] as const;
 export const SHELL_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([...COMMON_CMD_POS_KEYWORDS, "coproc"]);
@@ -209,11 +208,39 @@ function decodeAnsiCSegment(raw: string, openQuoteIdx: number): { text: string; 
   return { text, end: raw[i] === "'" ? i + 1 : i };
 }
 
-function trySkipVerbatimExpansion(raw: string, i: number, inDouble: boolean, scratch: ParseContext): number {
-  const ch = raw[i];
+function scanBracketEnd(str: string, openIdx: number): number {
+  let depth = 0;
+  for (let i = openIdx; i < str.length; i += 1) {
+    if (str[i] === "[") {
+      depth += 1;
+    } else if (str[i] === "]") {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+
+export function matchAssignPrefix(word: string): { name: string; eqEnd: number } | null {
+  const m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(word);
+  if (!m) return null;
+  let i = m[0].length;
+  if (word[i] === "[") {
+    const end = scanBracketEnd(word, i);
+    if (end === -1) return null;
+    i = end;
+  }
+  if (word[i] === "+") i += 1;
+  if (word[i] !== "=") return null;
+  return { name: m[0], eqEnd: i + 1 };
+}
+
+function trySkipVerbatimExpansion(i: number, inDouble: boolean, scratch: ParseContext): number {
+  const { input } = scratch;
+  const ch = input[i];
   if (ch === "$") {
-    const next = nextNonContIdx(raw, i + 1);
-    if (raw[next] === "(" || raw[next] === "{") return stepDollar(i, inDouble, scratch).end;
+    const next = nextNonContIdx(input, i + 1);
+    if (input[next] === "(" || input[next] === "{") return stepDollar(i, inDouble, scratch).end;
   }
   if (ch === "`") return readBacktick(i, inDouble, scratch).end;
   return -1;
@@ -246,7 +273,7 @@ export function unquoteWord(raw: string, heredocCtx?: ParseContext): string {
       continue;
     }
     if (scratch) {
-      const expEnd = trySkipVerbatimExpansion(raw, i, inDouble, scratch);
+      const expEnd = trySkipVerbatimExpansion(i, inDouble, scratch);
       if (expEnd >= 0) {
         out += raw.slice(i, expEnd);
         i = expEnd;
@@ -291,22 +318,21 @@ export function unquoteWord(raw: string, heredocCtx?: ParseContext): string {
 }
 
 export function hasUnquotedBraceExpansion(raw: string): boolean {
-  const s = stripLineContinuations(raw);
-  const scratch: ParseContext = { input: s, nestedDepth: 0, depthExceeded: false, ambiguous: false };
+  const scratch: ParseContext = { input: raw, nestedDepth: 0, depthExceeded: false, ambiguous: false };
   let inDouble = false;
   let braceDepth = 0;
   const hasExp: boolean[] = [];
   let i = 0;
-  while (i < s.length) {
+  while (i < raw.length) {
     const step = stepQuotedOrSubst(i, inDouble, inDouble, scratch);
     if (step) {
       inDouble = step.inDouble;
       i = step.end;
       continue;
     }
-    const ch = s[i];
+    const ch = raw[i];
     if (ch === "'") {
-      i = skipSingleQuoted(s, i);
+      i = skipSingleQuoted(raw, i);
       continue;
     }
     if (ch === '"') {
@@ -317,7 +343,7 @@ export function hasUnquotedBraceExpansion(raw: string): boolean {
     } else if (ch === "}" && braceDepth > 0) {
       braceDepth -= 1;
       if (hasExp.pop()) return true;
-    } else if (braceDepth > 0 && (ch === "," || (ch === "." && s[i + 1] === "."))) {
+    } else if (braceDepth > 0 && (ch === "," || (ch === "." && raw[nextNonContIdx(raw, i + 1)] === "."))) {
       hasExp[braceDepth - 1] = true;
     }
     i += 1;
@@ -655,6 +681,37 @@ function readCommandSubst(openParenIdx: number, outerCtx: ParseContext): { conte
   return { content: outerCtx.input.slice(openParenIdx + 1, res.closed ? res.end - 1 : res.end), end: res.end };
 }
 
+function scanShellSubscript(openBracketIdx: number, ctx: ParseContext): number {
+  const { input } = ctx;
+  let depth = 0;
+  let inDouble = false;
+  let i = openBracketIdx;
+  while (i < input.length) {
+    const step = stepQuotedOrSubst(i, inDouble, inDouble, ctx);
+    if (step) {
+      inDouble = step.inDouble;
+      i = step.end;
+      continue;
+    }
+    const ch = input[i];
+    if (ch === "'") {
+      i = skipSingleQuoted(input, i, ctx);
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+    } else if (ch === "[") {
+      depth += 1;
+    } else if (ch === "]") {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+    i += 1;
+  }
+  ctx.ambiguous = true;
+  return i;
+}
+
 function readShellWord(start: number, ctx: ParseContext): { raw: string; end: number } {
   const { input } = ctx;
   let inDouble = false;
@@ -682,6 +739,8 @@ function readShellWord(start: number, ctx: ParseContext): { raw: string; end: nu
     } else if (ch === '"') {
       inDouble = true;
       i += 1;
+    } else if (ch === "[" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(stripLineContinuations(input.slice(start, i)))) {
+      i = scanShellSubscript(i, ctx);
     } else if (/[ \t\n;|&()<>]/.test(ch)) {
       break;
     } else {
@@ -692,10 +751,7 @@ function readShellWord(start: number, ctx: ParseContext): { raw: string; end: nu
   return { raw: input.slice(start, i), end: i };
 }
 
-function scanArrayLiteral(
-  openParenIdx: number,
-  ctx: ParseContext,
-): { elements: string[]; end: number; closed: boolean } {
+function scanArrayLiteral(openParenIdx: number, ctx: ParseContext): { elements: string[]; end: number } {
   const { input } = ctx;
   const elements: string[] = [];
   let i = openParenIdx + 1;
@@ -712,7 +768,7 @@ function scanArrayLiteral(
       i = nl === -1 ? input.length : nl;
       continue;
     }
-    if (ch === ")") return { elements, end: i + 1, closed: true };
+    if (ch === ")") return { elements, end: i + 1 };
     const word = readShellWord(i, ctx);
     if (word.raw) elements.push(word.raw);
     if (word.end <= i) {
@@ -723,12 +779,20 @@ function scanArrayLiteral(
     }
   }
   ctx.ambiguous = true;
-  return { elements, end: i, closed: false };
+  return { elements, end: i };
+}
+
+function stripArrayElementSubscript(el: string): string {
+  if (el[0] !== "[") return el;
+  const end = scanBracketEnd(el, 0);
+  if (end === -1) return el;
+  const eq = el[end] === "+" && el[end + 1] === "=" ? end + 2 : el[end] === "=" ? end + 1 : -1;
+  return eq === -1 ? el : el.slice(eq);
 }
 
 export function parseArrayLiteralElements(rawParens: string): string[] {
   const ctx: ParseContext = { input: rawParens, nestedDepth: 0, depthExceeded: false, ambiguous: false };
-  return scanArrayLiteral(0, ctx).elements.map((el) => unquoteWord(el.replace(/^\[[^\]]*\]\+?=/, "")));
+  return scanArrayLiteral(0, ctx).elements.map((el) => unquoteWord(stripArrayElementSubscript(el)));
 }
 
 function isArrayAssignTarget(i: number, st: ScanState): boolean {
@@ -741,7 +805,7 @@ function isArrayAssignTarget(i: number, st: ScanState): boolean {
     if (seenDecl) continue;
     const clean = stripLineContinuations(words[k]);
     const w = unquoteWord(words[k]);
-    if (ENV_ASSIGN_RE.test(w) || SHELL_PREFIX_KEYWORDS.has(clean)) continue;
+    if (matchAssignPrefix(w) || SHELL_PREFIX_KEYWORDS.has(clean)) continue;
     if (ENV_DECL_BUILTINS.has(w)) {
       seenDecl = true;
       continue;
@@ -907,6 +971,52 @@ function stepShellOperator(i: number, st: ScanState, wasEmptyParen: boolean): nu
   return null;
 }
 
+function skipDoubleBracketExpr(startIdx: number, ctx: ParseContext): number {
+  const { input } = ctx;
+  let inDouble = false;
+  let word = "";
+  let wordQuoted = false;
+  let i = startIdx;
+  while (i < input.length) {
+    const step = stepQuotedOrSubst(i, inDouble, inDouble, ctx);
+    if (step) {
+      inDouble = step.inDouble;
+      if (lineContinuationLen(input, i) === 0) wordQuoted = true;
+      i = step.end;
+      continue;
+    }
+    const ch = input[i];
+    if (ch === "'") {
+      wordQuoted = true;
+      i = skipSingleQuoted(input, i, ctx);
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      wordQuoted = true;
+      i += 1;
+      continue;
+    }
+    if (/[ \t\n;|&()<>]/.test(ch)) {
+      if (!wordQuoted && word === "]]") return i;
+      word = "";
+      wordQuoted = false;
+      i += 1;
+      continue;
+    }
+    if (ch === "#" && !word && !wordQuoted) {
+      const nl = input.indexOf("\n", i);
+      i = nl === -1 ? input.length : nl;
+      continue;
+    }
+    word += ch;
+    i += 1;
+  }
+  if (!inDouble && !wordQuoted && word === "]]") return i;
+  ctx.ambiguous = true;
+  return i;
+}
+
 function createScanState(ctx: ParseContext, arithMode: ArithMode, stopOnDepthZero: boolean): ScanState {
   return {
     arithMode,
@@ -953,12 +1063,19 @@ function scanShell(
     }
     const word = readShellWord(i, ctx);
     if (word.raw) {
-      if (!isInCasePattern(st.tracker)) {
+      const clean = stripLineContinuations(word.raw);
+      const unquotedKw = /['"\\$`]/.test(clean) ? "" : clean;
+      const inPat = isInCasePattern(st.tracker);
+      if (st.tracker.inCmdPos && !inPat && unquotedKw === "[[") {
+        st.tracker.inCmdPos = false;
+        i = skipDoubleBracketExpr(word.end, ctx);
+        continue;
+      }
+      if (!inPat) {
         st.current.words.push(word.raw);
         st.lastWordEnd = word.end;
       }
-      const clean = stripLineContinuations(word.raw);
-      advanceCaseWord(st.tracker, /['"\\$`]/.test(clean) ? "" : clean);
+      advanceCaseWord(st.tracker, unquotedKw);
     }
     i = word.end > i ? word.end : i + 1;
   }
