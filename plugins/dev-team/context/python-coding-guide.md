@@ -13,7 +13,10 @@ upstream to `max-lint` (or the project's linter) rather than adding prose here.
 A repository with tracked `.py` files runs a non-mutating linter and format check in its merge gate
 (`max-lint lint --check` and `max-lint test`, or `ruff check`, `ruff format --check`, `pydoclint`,
 `mypy`, and `pytest --cov`). A rule in this guide that an available linter could enforce but the
-repository's config omits is a finding against the merge gate.
+repository's config omits is a finding against the merge gate. Python 3.13+ repos should add
+`max-lint` as a dev dependency (`uv add --dev max-lint`) when available so formatting, linting,
+typing, branch coverage, and mutation testing share one `[tool.max-lint]` table, while repos without
+it still follow the baseline style and testing rules below.
 
 `max-lint` enforces the following deterministically:
 
@@ -38,6 +41,10 @@ repository's config omits is a finding against the merge gate.
   module-level test functions allowing `unittest.mock` (`MXL010`), `with patch(...)` instead of
   `@patch` decorators (`MXL011`), and no sibling `test_*` imports (`MXL012`).
 - **Coverage:** 95% branch coverage (`pytest-cov` with `precision = 2`).
+- **Mutation testing (`max-lint mutate`):** runs `pytest-gremlins` in parallel with caching
+  (`max-lint mutate --diff main`, optionally narrowed with `--tests <path>`, for PR-scoped
+  mechanical mutation checks; full `max-lint mutate` per milestone), with `# gremlin: pardon[...]`
+  for equivalent mutants and `mutate-fail-under` / `--fail-under` (default `100`).
 
 ---
 

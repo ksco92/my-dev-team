@@ -80,9 +80,12 @@ lines vs the project bar? A regression test for every bug fix? For every control
 what happens if you revert it — a "root-cause fix makes the guard redundant" claim is where mutation
 coverage dies, so revert the guard and run the suite. Fixtures must sit exactly on the boundary they
 pin; verify by mutation (flip `<=` to `<`, drop the tie-break, swap the array) that the suite goes
-red. When a boundary or failure path is untested, the finding names the test:
-`Missing test: when <input>, <expected behavior>` at `<file>`, with the reproducer
-`reviewer-baseline.md` requires.
+red. When an automated mutation runner (`max-lint mutate --diff <base>` or `cargo mutants`) has
+already passed on the PR's changed files, skip manual AST/operator/boundary mutations and restrict
+manual scratch probes to semantic checks (reverting a bug fix, concurrency or regex invariants),
+running only the targeted test file per manual mutant. When a boundary or failure path is untested,
+the finding names the test: `Missing test: when <input>, <expected behavior>` at `<file>`, with the
+reproducer `reviewer-baseline.md` requires.
 
 - When a test patches a module-level symbol, grep the module for every other use — the patch hits
   them all, and the test is sound only if the fake gates its behavior change to the one call site
