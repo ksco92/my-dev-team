@@ -39,6 +39,8 @@ ROOT_MANIFESTS = frozenset({
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_COMMENT_RATIO = 0.40
 MIN_RATIO_LINES = 20
+MAX_SPDX_DEPTH = 32
+SPDX_OPS = frozenset({"OR", "AND", "WITH", "(", ")"})
 
 TASK_LEFTOVER_RE = re.compile(
     r"(?:§\d+(?:\.\d+)*|"
@@ -99,16 +101,21 @@ ORDINAL_SIBLING_RE = re.compile(
 )
 RUSTDOC_LINK_RE = re.compile(r"\[`crate::[^`]+`\]")
 INLINE_CODE_RE = re.compile(r"``.*?``|`[^`]*`")
+CODE_LABEL_LINK_RE = re.compile(r"\[`([^`\n]++)`\]\(")
 PONYTAIL_RE = re.compile(r"\bponytail:(.*)$", re.IGNORECASE)
 SPHINX_FIELD_RE = re.compile(r"^[ \t]*:(?:param|type|return|returns|rtype|yield|yields|ytype|raises|raise|ivar|cvar|var)\b")
 DOCSTRING_DELIMITER_RE = re.compile(r'^[rRuUfFbB]{0,2}(?:"""|\'\'\')$')
 BADGE_RE = re.compile(r"actions/workflows/[^/\s)\"']+/badge\.svg|img\.shields\.io/github/actions/workflow")
-BADGE_IMAGE_RE = re.compile(r"!\[[^\[\]]*\]\([^)\s]+\)|!\[[^\[\]]+\]\[[^\[\]]+\]|<img\b", re.IGNORECASE)
-LINKED_BADGE_RE = re.compile(r"\[!\[[^\[\]]*\]\([^)\s]+\)\]\([^)\s]+\)")
-HTML_IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
-HTML_EMPTY_ANCHOR_RE = re.compile(r"<a\b[^>]*>[ \t]*</a>", re.IGNORECASE)
+BADGE_IMAGE_RE = re.compile(r"!\[[^\[\]]*+\]\([^()\s]++\)|!\[[^\[\]]++\]\[[^\[\]]++\]|<img\b", re.IGNORECASE)
+LINKED_BADGE_RE = re.compile(r"\[!\[[^\[\]]*+\]\([^()\s]++\)\]\([^()\s]++\)")
+HTML_IMG_TAG_RE = re.compile(r"<img\b[^<>]*+>", re.IGNORECASE)
+HTML_EMPTY_ANCHOR_RE = re.compile(r"<a\b[^<>]*+>[ \t]*+</a>", re.IGNORECASE)
 TOC_PREFIX_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+")
-ANCHOR_LINK_RE = re.compile(r"\[[^\[\]]+\]\(#[^)\s]+\)")
+ANCHOR_LINK_RE = re.compile(r"\[[^\[\]]++\]\(#[^()\s]++\)")
+LICENSE_KEY_RE = re.compile(r'^[ \t]*(?:"license"|license)[ \t]*[:=]')
+DESC_KEY_RE = re.compile(r'^[ \t]*(?:"description"|description)[ \t]*[:=]')
+GPL_TITLE_RE = re.compile(r"(?im)^[ \t]*GNU GENERAL PUBLIC LICENSE(?:[,\s]+Version[ \t]+([23])\b[^\n]*)?[ \t]*$")
+GPL_VERSION_RE = re.compile(r"(?im)^[ \t]*Version[ \t]+([23])\b")
 STATUS_LINE_RE = re.compile(
     r"^[ \t]*(?:\*\*|__)?Status[ \t]*\([ \t]*([A-Za-z]+)\.?[ \t]+(\d{4})[ \t]*\)[ \t]*(?:\*\*|__)?[ \t]*:"
 )
@@ -186,6 +193,23 @@ class HelperDef:
     name: str
 
 
+@dataclass(frozen=True)
+class LicenseBody:
+    """SPDX recognition result for a root LICENSE file."""
+
+    is_standard: bool
+    spdx_ids: frozenset[str]
+
+
+@dataclass(frozen=True)
+class DenyRule:
+    """Compiled repo-local public-surface denylist term."""
+
+    term: str
+    lower: str
+    pattern: re.Pattern[str]
+
+
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """
     Run git in ``repo`` and capture UTF-8 text output.
@@ -213,13 +237,13 @@ def _is_test_path(rel: str) -> bool:
     return name.startswith("test_") or ".test." in name or ".spec." in name or name.endswith("_test.py")
 
 
-def _read_repo_bytes(repo: Path, rel: str) -> bytes | None:
+def _read_repo_text(repo: Path, rel: str) -> str | None:
     """
-    Safely read a regular, non-symlink file inside ``repo`` up to ``MAX_FILE_BYTES``.
+    Safely read a regular, non-symlink UTF-8 text file inside ``repo`` up to ``MAX_FILE_BYTES``.
 
     :param repo: resolved repository root directory.
     :param rel: repository-relative file path.
-    :return: file bytes, or None when skipped (symlink, non-regular, outside repo, oversized, or unreadable).
+    :return: LF-normalized UTF-8 text, or None when skipped (symlink, binary, outside repo, oversized, or unreadable).
     """
     full = repo / rel
 
@@ -234,9 +258,14 @@ def _read_repo_bytes(repo: Path, rel: str) -> bytes | None:
         if not resolved.is_relative_to(repo):
             return None
 
-        return resolved.read_bytes()
+        raw = resolved.read_bytes()
     except OSError:
         return None
+
+    if b"\x00" in raw[:8192]:
+        return None
+
+    return raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _split_nul(raw: str) -> list[str]:
@@ -327,11 +356,13 @@ def _parse_json_manifest(rel: str, text: str, lines: list[str]) -> ManifestData 
     :param rel: repository-relative manifest path.
     :param text: UTF-8 manifest text.
     :param lines: physical lines split on ``"\\n"``.
-    :return: parsed manifest data, or None on invalid JSON or non-object root.
+    :return: parsed manifest data, or None on invalid/deeply nested JSON or non-object root.
     """
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
+        return None
+    except RecursionError:
         return None
 
     if not isinstance(data, dict):
@@ -339,26 +370,23 @@ def _parse_json_manifest(rel: str, text: str, lines: list[str]) -> ManifestData 
 
     licenses: list[tuple[str, int]] = []
     descriptions: list[tuple[str, int]] = []
-    version: str | None = None
 
     if rel == ".claude-plugin/marketplace.json":
         plugins = data.get("plugins")
         entries = [data] + [p for p in plugins if isinstance(p, dict)] if isinstance(plugins, list) else [data]
-        lic_after = 0
-        desc_after = 0
+        lic_iter = iter(i for i, ln in enumerate(lines, 1) if LICENSE_KEY_RE.match(ln))
+        desc_iter = iter(i for i, ln in enumerate(lines, 1) if DESC_KEY_RE.match(ln))
 
         for entry in entries:
             lic = entry.get("license")
 
             if isinstance(lic, str) and lic.strip():
-                lic_after = _find_key_line(lines, "license", lic_after)
-                licenses.append((lic.strip(), lic_after))
+                licenses.append((lic.strip(), next(lic_iter, 1)))
 
             desc = entry.get("description")
 
             if isinstance(desc, str) and desc.strip():
-                desc_after = _find_key_line(lines, "description", desc_after)
-                descriptions.append((desc, desc_after))
+                descriptions.append((desc, next(desc_iter, 1)))
 
         return ManifestData(rel, tuple(licenses), None, tuple(descriptions))
 
@@ -369,10 +397,7 @@ def _parse_json_manifest(rel: str, text: str, lines: list[str]) -> ManifestData 
         licenses.append((lic_val.strip(), _find_key_line(lines, "license")))
 
     raw_ver = data.get("version")
-
-    if isinstance(raw_ver, str) and raw_ver.strip():
-        version = raw_ver.strip()
-
+    version = raw_ver.strip() if isinstance(raw_ver, str) and raw_ver.strip() else None
     raw_desc = data.get("description")
 
     if isinstance(raw_desc, str) and raw_desc.strip():
@@ -388,11 +413,13 @@ def _parse_toml_manifest(rel: str, text: str, lines: list[str]) -> ManifestData 
     :param rel: repository-relative manifest path.
     :param text: UTF-8 manifest text.
     :param lines: physical lines split on ``"\\n"``.
-    :return: parsed manifest data, or None on invalid TOML or missing target table.
+    :return: parsed manifest data, or None on invalid/deeply nested TOML or missing target table.
     """
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
+        return None
+    except RecursionError:
         return None
 
     table_name = "project" if rel == "pyproject.toml" else "package"
@@ -436,12 +463,11 @@ def _load_manifests(ctx: ScanContext) -> list[ManifestData]:
         if rel not in ROOT_MANIFESTS and not is_plugin:
             continue
 
-        raw = _read_repo_bytes(ctx.repo, rel)
+        text = _read_repo_text(ctx.repo, rel)
 
-        if raw is None or b"\x00" in raw[:8192]:
+        if text is None:
             continue
 
-        text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
         lines = text.split("\n")
         parsed = _parse_json_manifest(rel, text, lines) if rel.endswith(".json") else _parse_toml_manifest(rel, text, lines)
 
@@ -451,51 +477,55 @@ def _load_manifests(ctx: ScanContext) -> list[ManifestData]:
     return manifests
 
 
-def _detect_license_spdx(text: str) -> tuple[bool, frozenset[str]]:
+def _detect_license_spdx(text: str) -> LicenseBody:
     """
-    Detect standard SPDX license bodies in ``text``.
+    Detect standard SPDX license bodies in the header/preamble of ``text``.
 
     :param text: decoded root LICENSE file contents.
-    :return: tuple ``(is_standard_body, detected_spdx_ids)``.
+    :return: ``LicenseBody`` with recognition status and matched SPDX IDs.
     """
+    header = "\n".join([ln for ln in text.splitlines() if ln.strip()][:40])[:2500]
+    header_lower = header.lower()
     ids: set[str] = set()
-    lower = text.lower()
-    has_bsd_header = "redistribution and use in source and binary forms" in lower
-    has_bsd_third = "neither the name of" in lower or "endorse or promote products" in lower
+    has_bsd_header = "redistribution and use in source and binary forms" in header_lower
+    has_bsd_third = "neither the name of" in header_lower or "endorse or promote products" in header_lower
 
-    if "MIT License" in text or "Permission is hereby granted, free of charge" in text:
+    if "MIT License" in header or "Permission is hereby granted, free of charge" in header:
         ids.add("MIT")
 
-    if "Apache License" in text and ("Version 2.0" in text or "Version 1." not in text):
+    if "Apache License" in header and ("Version 2.0" in header or "Version 1." not in header):
         ids.add("Apache-2.0")
 
-    if "gnu general public license" in lower and "version 3" in lower:
-        ids.add("GPL-3.0")
+    gpl_m = GPL_TITLE_RE.search(header)
 
-    if "gnu general public license" in lower and "version 2" in lower:
-        ids.add("GPL-2.0")
+    if gpl_m:
+        ver_m = GPL_VERSION_RE.search(header)
+        gpl_ver = gpl_m.group(1) or (ver_m.group(1) if ver_m else None)
 
-    if "BSD 3-Clause" in text or (has_bsd_header and has_bsd_third):
+        if gpl_ver == "3":
+            ids.add("GPL-3.0")
+        elif gpl_ver == "2":
+            ids.add("GPL-2.0")
+
+    if "BSD 3-Clause" in header or (has_bsd_header and has_bsd_third):
         ids.add("BSD-3-Clause")
 
-    if "BSD 2-Clause" in text or (has_bsd_header and not has_bsd_third):
+    if "BSD 2-Clause" in header or (has_bsd_header and not has_bsd_third):
         ids.add("BSD-2-Clause")
 
-    if "ISC License" in text or "Permission to use, copy, modify, and/or distribute this software" in text:
+    if "ISC License" in header or "Permission to use, copy, modify, and/or distribute this software" in header:
         ids.add("ISC")
 
-    if "Mozilla Public License" in text:
+    if "Mozilla Public License" in header:
         ids.add("MPL-2.0")
 
-    if "Boost Software License" in text:
+    if "Boost Software License" in header:
         ids.add("BSL-1.0")
 
-    if "The Unlicense" in text or "This is free and unencumbered software released into the public domain" in text:
+    if "The Unlicense" in header or "This is free and unencumbered software released into the public domain" in header:
         ids.add("Unlicense")
 
-    is_standard = bool(ids) or ("gnu general public license" in lower)
-
-    return is_standard, frozenset(ids)
+    return LicenseBody(bool(ids) or (gpl_m is not None), frozenset(ids))
 
 
 def _spdx_matches(expr: str, found_norm: frozenset[str]) -> bool:
@@ -504,7 +534,7 @@ def _spdx_matches(expr: str, found_norm: frozenset[str]) -> bool:
 
     :param expr: SPDX license string from a manifest.
     :param found_norm: lowercase SPDX identifiers present in ``LICENSE``.
-    :return: True when ``expr`` is satisfied by ``found_norm``.
+    :return: True when ``expr`` is syntactically valid, within ``MAX_SPDX_DEPTH``, and satisfied by ``found_norm``.
     """
     tokens = re.findall(r"\(|\)|[^\s()]+", expr)
 
@@ -512,55 +542,66 @@ def _spdx_matches(expr: str, found_norm: frozenset[str]) -> bool:
         return False
 
     pos = 0
-
-    def parse_or() -> bool:
+    def parse_or(depth: int) -> bool:
         nonlocal pos
-        val = parse_and()
+
+        if depth > MAX_SPDX_DEPTH:
+            raise ValueError("spdx depth exceeded")
+
+        val = parse_and(depth)
 
         while pos < len(tokens) and tokens[pos].upper() == "OR":
             pos += 1
-            val = parse_and() or val
+            val = parse_and(depth) or val
 
         return val
 
-    def parse_and() -> bool:
+    def parse_and(depth: int) -> bool:
         nonlocal pos
-        val = parse_atom()
+        val = parse_atom(depth)
 
         while pos < len(tokens) and tokens[pos].upper() == "AND":
             pos += 1
-            val = parse_atom() and val
+            val = parse_atom(depth) and val
 
         return val
 
-    def parse_atom() -> bool:
+    def parse_atom(depth: int) -> bool:
         nonlocal pos
 
         if pos >= len(tokens):
-            return False
+            raise ValueError("unexpected end of spdx expression")
 
         if tokens[pos] == "(":
             pos += 1
-            val = parse_or()
+            val = parse_or(depth + 1)
 
             if pos >= len(tokens) or tokens[pos] != ")":
-                return False
+                raise ValueError("unclosed spdx parenthesis")
 
             pos += 1
 
             return val
 
         tok = tokens[pos]
+
+        if tok.upper() in SPDX_OPS:
+            raise ValueError("unexpected spdx operator")
+
         pos += 1
 
-        if pos < len(tokens) and tokens[pos].upper() == "WITH" and pos + 1 < len(tokens):
+        if pos < len(tokens) and tokens[pos].upper() == "WITH":
+            if pos + 1 >= len(tokens) or tokens[pos + 1].upper() in SPDX_OPS:
+                raise ValueError("missing spdx exception")
+
             pos += 2
 
-        base = re.sub(r"(?i)-(?:only|or-later)$", "", tok).rstrip("+").lower()
+        return re.sub(r"(?i)-(?:only|or-later)$", "", tok).rstrip("+").lower() in found_norm
 
-        return base in found_norm
-
-    return parse_or() and pos == len(tokens)
+    try:
+        return parse_or(0) and pos == len(tokens)
+    except ValueError:
+        return False
 
 
 def _check_license_and_manifests(
@@ -587,29 +628,28 @@ def _check_license_and_manifests(
 
         return
 
-    lraw = _read_repo_bytes(ctx.repo, license_file)
+    ltext = _read_repo_text(ctx.repo, license_file)
 
-    if lraw is None:
+    if ltext is None:
         return
 
-    ltext = lraw.decode("utf-8", errors="ignore")
-    is_standard, found_ids = _detect_license_spdx(ltext)
+    detected = _detect_license_spdx(ltext)
 
-    if not is_standard:
+    if not detected.is_standard:
         findings.append(Finding(license_file, 1, "DOC003", "CRITICAL", "LICENSE text does not match a standard SPDX body"))
 
     if "<COPYRIGHT HOLDER>" in ltext:
         findings.append(Finding(license_file, 1, "DOC003", "BLOCKER", "unfilled <COPYRIGHT HOLDER> placeholder in LICENSE"))
 
-    if not found_ids:
+    if not detected.spdx_ids:
         return
 
-    found_norm = frozenset(i.lower() for i in found_ids)
+    found_norm = frozenset(i.lower() for i in detected.spdx_ids)
 
     for mf in manifests:
         for lic_expr, line_no in mf.licenses:
             if not _spdx_matches(lic_expr, found_norm):
-                msg = f"manifest license '{lic_expr}' does not match {license_file} ({', '.join(sorted(found_ids))})"
+                msg = f"manifest license '{lic_expr}' does not match {license_file} ({', '.join(sorted(detected.spdx_ids))})"
                 findings.append(Finding(mf.rel, line_no, "DOC003", "BLOCKER", msg))
 
 
@@ -621,24 +661,29 @@ def _check_readme_status(readme_lines: list[str], manifests: list[ManifestData],
     :param manifests: parsed package and plugin manifests.
     :param findings: output list appended with ``DOC005`` findings.
     """
+    i = 0
     in_fence = False
     today = datetime.date.today()
 
-    for idx, line in enumerate(readme_lines, 1):
-        stripped = line.strip()
+    while i < len(readme_lines):
+        stripped = readme_lines[i].strip()
 
         if stripped.startswith("```") or stripped.startswith("~~~"):
             in_fence = not in_fence
+            i += 1
             continue
 
         if in_fence:
+            i += 1
             continue
 
-        m = STATUS_LINE_RE.match(line)
+        m = STATUS_LINE_RE.match(readme_lines[i])
 
         if not m:
+            i += 1
             continue
 
+        status_line = i + 1
         month_num = MONTH_MAP.get(m.group(1).lower())
         year = int(m.group(2))
 
@@ -647,19 +692,18 @@ def _check_readme_status(readme_lines: list[str], manifests: list[ManifestData],
 
             if (today - datetime.date(year, month_num, last_day)).days > 90:
                 msg = f"README status date ({m.group(1)} {year}) is more than 90 days old"
-                findings.append(Finding("README.md", idx, "DOC005", "MEDIUM", msg))
+                findings.append(Finding("README.md", status_line, "DOC005", "MEDIUM", msg))
 
         para_lines: list[str] = []
 
-        for p_line in readme_lines[idx - 1 :]:
-            ps = p_line.strip()
+        while i < len(readme_lines):
+            ps = readme_lines[i].strip()
 
             if not ps or ps.startswith(("#", ">", "```", "~~~")):
-                if para_lines:
-                    break
-                continue
+                break
 
             para_lines.append(ps)
+            i += 1
 
         vm = SEMVER_TOKEN_RE.search(" ".join(para_lines))
 
@@ -671,7 +715,7 @@ def _check_readme_status(readme_lines: list[str], manifests: list[ManifestData],
         for mf in manifests:
             if mf.version is not None and mf.version.lstrip("v") != status_ver:
                 msg = f"README status version v{status_ver} differs from {mf.rel} version {mf.version}"
-                findings.append(Finding("README.md", idx, "DOC005", "HIGH", msg))
+                findings.append(Finding("README.md", status_line, "DOC005", "HIGH", msg))
 
 
 def _extract_readme_intro(readme_lines: list[str]) -> set[str]:
@@ -693,11 +737,11 @@ def _extract_readme_intro(readme_lines: list[str]) -> set[str]:
         norm = re.sub(r"\s+", " ", " ".join(cur)).strip()
         cur.clear()
 
-        while len(norm) >= 2:
-            if norm.startswith("**") and norm.endswith("**") and len(norm) > 4:
-                norm = norm[2:-2].strip()
-            elif norm.startswith("*") and norm.endswith("*") and not norm.startswith("**") and len(norm) > 2:
-                norm = norm[1:-1].strip()
+        while True:
+            for mark in ("**", "*"):
+                if norm.startswith(mark) and norm.endswith(mark) and len(norm) > 2 * len(mark):
+                    norm = norm[len(mark) : -len(mark)].strip()
+                    break
             else:
                 break
 
@@ -712,26 +756,21 @@ def _extract_readme_intro(readme_lines: list[str]) -> set[str]:
             in_fence = not in_fence
             continue
 
-        if in_fence:
-            continue
-
-        if in_comment:
-            if "-->" in line:
+        if in_fence or in_comment:
+            if in_comment and "-->" in line:
                 in_comment = False
             continue
 
         if "<!--" in line:
             flush()
-
-            if "-->" not in line.split("<!--", 1)[1]:
-                in_comment = True
-
+            in_comment = "-->" not in line.split("<!--", 1)[1]
             continue
 
         if re.match(r"^##\s+", line):
             break
 
-        non_badge = HTML_EMPTY_ANCHOR_RE.sub("", HTML_IMG_TAG_RE.sub("", BADGE_IMAGE_RE.sub("", LINKED_BADGE_RE.sub("", stripped))))
+        no_img = HTML_EMPTY_ANCHOR_RE.sub("", HTML_IMG_TAG_RE.sub("", stripped))
+        non_badge = BADGE_IMAGE_RE.sub("", LINKED_BADGE_RE.sub("", no_img))
 
         if not stripped or stripped.startswith(("#", ">")) or re.fullmatch(r"[-*_]{3,}", stripped) or not non_badge.strip():
             flush()
@@ -794,6 +833,7 @@ def _check_root_readme_structure(text: str, lines: list[str], findings: list[Fin
             continue
 
         prose = INLINE_CODE_RE.sub("", line)
+        toc_line = INLINE_CODE_RE.sub("", CODE_LABEL_LINK_RE.sub(r"[\1](", line))
         hm = MD_HEADING_RE.match(line)
 
         if hm and len(hm.group(1)) == 2:
@@ -809,7 +849,7 @@ def _check_root_readme_structure(text: str, lines: list[str], findings: list[Fin
 
                 badge_count += len(badges)
 
-        if TOC_PREFIX_RE.match(line) and ANCHOR_LINK_RE.search(prose):
+        if TOC_PREFIX_RE.match(line) and ANCHOR_LINK_RE.search(toc_line):
             toc_anchor_links += 1
 
     if len(text.splitlines()) >= 100 and not any(h in {"contents", "table of contents"} for h, _ in h2_headings) and toc_anchor_links < 3:
@@ -846,32 +886,10 @@ def _check_absent_lang_configs(ctx: ScanContext, findings: list[Finding]) -> Non
             findings.append(Finding(p, 1, "AI009", "HIGH", "Prettier config with no supported files in repo"))
 
     if not has_py and "pyproject.toml" in ctx.tracked_set:
-        pyproj_raw = _read_repo_bytes(ctx.repo, "pyproject.toml")
+        pyproj = _read_repo_text(ctx.repo, "pyproject.toml")
 
-        if pyproj_raw is not None:
-            pyproj = pyproj_raw.decode("utf-8", errors="ignore")
-
-            if re.search(r"^\[tool\.(?:ruff|black|mypy|pytest)\b", pyproj, re.MULTILINE):
-                findings.append(Finding("pyproject.toml", 1, "AI009", "HIGH", "Python tool config with no .py files in repo"))
-
-
-def _check_ci_badge(ctx: ScanContext, readme_text: str, workflows: list[str], findings: list[Finding]) -> None:
-    """
-    Report missing CI status badge in root ``README.md`` when a workflow runs on ``main``.
-
-    :param ctx: immutable repository scan context.
-    :param readme_text: decoded root ``README.md`` contents.
-    :param workflows: tracked GitHub workflow paths.
-    :param findings: output list appended with ``DOC004`` findings.
-    """
-    for wf in workflows:
-        wf_raw = _read_repo_bytes(ctx.repo, wf)
-
-        if wf_raw is not None and "main" in wf_raw.decode("utf-8", errors="ignore"):
-            if not BADGE_RE.search(readme_text):
-                findings.append(Finding("README.md", 1, "DOC004", "MEDIUM", "GitHub workflow runs on main but README.md has no CI status badge"))
-
-            break
+        if pyproj is not None and re.search(r"^\[tool\.(?:ruff|black|mypy|pytest)\b", pyproj, re.MULTILINE):
+            findings.append(Finding("pyproject.toml", 1, "AI009", "HIGH", "Python tool config with no .py files in repo"))
 
 
 def _check_repo_level(ctx: ScanContext, findings: list[Finding]) -> None:
@@ -893,28 +911,24 @@ def _check_repo_level(ctx: ScanContext, findings: list[Finding]) -> None:
 
     manifests = _load_manifests(ctx)
     _check_license_and_manifests(ctx, manifests, findings)
-
     readme_rel = "README.md"
-    has_readme = readme_rel in (ctx.tracked_set | ctx.scope_set)
 
-    if not has_readme:
+    if readme_rel not in (ctx.tracked_set | ctx.scope_set):
         return
 
     manifest_rels = {mf.rel for mf in manifests}
     ver_manifest_in_scope = any(mf.rel in ctx.scope_set and mf.rel != ".claude-plugin/marketplace.json" for mf in manifests)
     workflows = [p for p in ctx.all_tracked if p.startswith(".github/workflows/") and p.endswith((".yml", ".yaml"))]
     wf_in_scope = any(w in ctx.scope_set for w in workflows)
-    need_readme = ctx.scope == "full" or readme_rel in ctx.scope_set or bool(manifest_rels & ctx.scope_set) or wf_in_scope
 
-    if not need_readme:
+    if ctx.scope != "full" and readme_rel not in ctx.scope_set and not (manifest_rels & ctx.scope_set) and not wf_in_scope:
         return
 
-    readme_raw = _read_repo_bytes(ctx.repo, readme_rel)
+    readme_text = _read_repo_text(ctx.repo, readme_rel)
 
-    if readme_raw is None:
+    if readme_text is None:
         return
 
-    readme_text = readme_raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
     readme_lines = readme_text.split("\n")
 
     if ctx.scope == "full" or readme_rel in ctx.scope_set or ver_manifest_in_scope:
@@ -927,7 +941,14 @@ def _check_repo_level(ctx: ScanContext, findings: list[Finding]) -> None:
         _check_root_readme_structure(readme_text, readme_lines, findings)
 
     if workflows and (ctx.scope == "full" or readme_rel in ctx.scope_set or wf_in_scope):
-        _check_ci_badge(ctx, readme_text, workflows, findings)
+        for wf in workflows:
+            wf_text = _read_repo_text(ctx.repo, wf)
+
+            if wf_text is not None and "main" in wf_text:
+                if not BADGE_RE.search(readme_text):
+                    findings.append(Finding("README.md", 1, "DOC004", "MEDIUM", "GitHub workflow runs on main but README.md has no CI status badge"))
+
+                break
 
 
 def _check_duplicate_tests(rel: str, tree: ast.Module, findings: list[Finding]) -> None:
@@ -1029,6 +1050,8 @@ def _check_python_ast_and_ratio(rel: str, text: str, lines: list[str], findings:
         return
     except tokenize.TokenError:
         return
+    except RecursionError:
+        return
 
     if _is_test_path(rel):
         _check_duplicate_tests(rel, tree, findings)
@@ -1118,14 +1141,16 @@ def _check_duplicate_python_helpers(ctx: ScanContext, findings: list[Finding]) -
     by_hash: dict[str, list[HelperDef]] = {}
 
     for rel in py_tests:
-        raw = _read_repo_bytes(ctx.repo, rel)
+        text = _read_repo_text(ctx.repo, rel)
 
-        if raw is None or b"\x00" in raw[:8192]:
+        if text is None:
             continue
 
         try:
-            tree = ast.parse(raw.decode("utf-8", errors="replace"))
+            tree = ast.parse(text)
         except SyntaxError:
+            continue
+        except RecursionError:
             continue
 
         for node in tree.body:
@@ -1139,12 +1164,16 @@ def _check_duplicate_python_helpers(ctx: ScanContext, findings: list[Finding]) -
             if len(stmts) < 4 or ((node.end_lineno or node.lineno) - node.lineno + 1) < 8:
                 continue
 
-            payload = (
-                f"{type(node).__name__}\0"
-                + ast.dump(node.args, include_attributes=False)
-                + "\0"
-                + "\0".join(ast.dump(s, include_attributes=False) for s in stmts)
-            )
+            try:
+                payload = (
+                    f"{type(node).__name__}\0"
+                    + ast.dump(node.args, include_attributes=False)
+                    + "\0"
+                    + "\0".join(ast.dump(s, include_attributes=False) for s in stmts)
+                )
+            except RecursionError:
+                continue
+
             digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
             by_hash.setdefault(digest, []).append(HelperDef(rel, node.lineno, node.name))
 
@@ -1191,51 +1220,9 @@ def _check_md_link(repo: Path, rel: str, idx: int, target: str, findings: list[F
         findings.append(Finding(rel, idx, "DOC002", "HIGH", f"broken relative link '{target}'"))
 
 
-def _check_em_dash_density(rel: str, lines: list[str], findings: list[Finding]) -> None:
-    """
-    Report excessive em-dash density in non-test README or docs Markdown files (``AI011``).
-
-    :param rel: repository-relative Markdown path.
-    :param lines: physical Markdown lines.
-    :param findings: output list appended with any ``AI011`` finding.
-    """
-    p = Path(rel)
-
-    if _is_test_path(rel) or not (p.name.lower() == "readme.md" or not {"docs", "doc"}.isdisjoint(p.parts[:-1])):
-        return
-
-    in_fence = False
-    dashes = 0
-    words = 0
-
-    for line in lines:
-        stripped = line.strip()
-
-        if stripped.startswith("```") or stripped.startswith("~~~"):
-            in_fence = not in_fence
-            continue
-
-        if in_fence:
-            continue
-
-        prose = INLINE_CODE_RE.sub("", line)
-        dashes += prose.count("—")
-        words += len(prose.split())
-
-    if words < 100:
-        return
-
-    density = (dashes * 100.0) / words
-
-    if density > 1.5:
-        findings.append(Finding(rel, 1, "AI011", "HIGH", f"em-dash density {density:.2f}/100 words ({dashes} in {words} words; max 1.5)"))
-    elif density > 0.8:
-        findings.append(Finding(rel, 1, "AI011", "INFO", f"em-dash density {density:.2f}/100 words ({dashes} in {words} words; target <= 0.8)"))
-
-
 def _check_markdown(repo: Path, rel: str, lines: list[str], findings: list[Finding]) -> None:
     """
-    Check Markdown files for duplicate headings, broken relative links, rustdoc syntax, placeholders, and em-dashes.
+    Check Markdown files for duplicate headings, broken links, rustdoc syntax, placeholders, and em-dash density.
 
     :param repo: resolved repository root directory.
     :param rel: repository-relative Markdown path.
@@ -1244,7 +1231,11 @@ def _check_markdown(repo: Path, rel: str, lines: list[str], findings: list[Findi
     """
     in_fence = False
     seen_headings: dict[str, int] = {}
-    is_readme = Path(rel).name.lower() == "readme.md"
+    p = Path(rel)
+    is_readme = p.name.lower() == "readme.md"
+    check_em_dash = not _is_test_path(rel) and (is_readme or not {"docs", "doc"}.isdisjoint(p.parts[:-1]))
+    dashes = 0
+    words = 0
 
     for idx, line in enumerate(lines, 1):
         stripped = line.strip()
@@ -1257,6 +1248,10 @@ def _check_markdown(repo: Path, rel: str, lines: list[str], findings: list[Findi
             continue
 
         prose_line = INLINE_CODE_RE.sub("", line)
+
+        if check_em_dash:
+            dashes += prose_line.count("—")
+            words += len(prose_line.split())
 
         if RUSTDOC_LINK_RE.search(prose_line):
             findings.append(Finding(rel, idx, "CH004", "MEDIUM", "rustdoc intra-doc link syntax in Markdown; write plain name"))
@@ -1281,7 +1276,13 @@ def _check_markdown(repo: Path, rel: str, lines: list[str], findings: list[Findi
         for link_match in MD_LINK_RE.finditer(prose_line):
             _check_md_link(repo, rel, idx, link_match.group(1), findings)
 
-    _check_em_dash_density(rel, lines, findings)
+    if check_em_dash and words >= 100:
+        density = (dashes * 100.0) / words
+
+        if density > 1.5:
+            findings.append(Finding(rel, 1, "AI011", "HIGH", f"em-dash density {density:.2f}/100 words ({dashes} in {words} words; max 1.5)"))
+        elif density > 0.8:
+            findings.append(Finding(rel, 1, "AI011", "INFO", f"em-dash density {density:.2f}/100 words ({dashes} in {words} words; target <= 0.8)"))
 
 
 def _has_documented_absence(line: str) -> bool:
@@ -1378,60 +1379,38 @@ def _check_source_file(rel: str, text: str, lines: list[str], findings: list[Fin
                 findings.append(Finding(rel, idx, "CH005", "INFO", "ponytail marker missing ', <upgrade trigger>'"))
 
 
-def _load_denylist(repo: Path) -> list[tuple[str, re.Pattern[str]]]:
+def _load_denylist(repo: Path) -> list[DenyRule]:
     """
     Load optional repo-local public-surface denylist patterns from ``.claude/public-surface-deny.txt``.
 
     :param repo: resolved repository root directory.
-    :return: list of ``(term, compiled_pattern)`` tuples, empty when the file is absent.
+    :return: list of ``DenyRule`` entries, empty when the file is absent.
     """
-    raw = _read_repo_bytes(repo, DENYLIST_REL)
+    text = _read_repo_text(repo, DENYLIST_REL)
 
-    if raw is None or b"\x00" in raw[:8192]:
+    if text is None:
         return []
 
-    patterns: list[tuple[str, re.Pattern[str]]] = []
+    rules: list[DenyRule] = []
     seen: set[str] = set()
 
-    for line in raw.decode("utf-8", errors="replace").splitlines():
+    for line in text.splitlines():
         term = line.strip()
+        lower = term.lower()
 
-        if not term or term.startswith("#") or term.lower() in seen:
+        if not term or term.startswith("#") or lower in seen:
             continue
 
-        seen.add(term.lower())
+        seen.add(lower)
 
         if "/" in term or any(c.isspace() for c in term):
             pat = re.compile(re.escape(term), re.IGNORECASE)
         else:
             pat = re.compile(rf"(?<!\w){re.escape(term)}(?!\w)", re.IGNORECASE)
 
-        patterns.append((term, pat))
+        rules.append(DenyRule(term, lower, pat))
 
-    return patterns
-
-
-def _check_denylist(
-    rel: str,
-    lines: list[str],
-    denylist: list[tuple[str, re.Pattern[str]]],
-    findings: list[Finding],
-) -> None:
-    """
-    Scan lines of one tracked file against the repo-local public-surface denylist (``AI010``).
-
-    :param rel: repository-relative file path.
-    :param lines: physical lines split on ``"\\n"``.
-    :param denylist: compiled denylist term pairs.
-    :param findings: output list appended with ``AI010`` findings.
-    """
-    if not denylist or rel == DENYLIST_REL:
-        return
-
-    for idx, line in enumerate(lines, 1):
-        for term, pat in denylist:
-            if pat.search(line):
-                findings.append(Finding(rel, idx, "AI010", "CRITICAL", f"public-surface denylist term '{term}' matched"))
+    return rules
 
 
 def scan(repo: Path, scope: str, base: str | None) -> list[Finding]:
@@ -1451,16 +1430,22 @@ def scan(repo: Path, scope: str, base: str | None) -> list[Finding]:
     denylist = _load_denylist(repo)
 
     for rel in in_scope:
-        raw = _read_repo_bytes(repo, rel)
+        text = _read_repo_text(repo, rel)
 
-        if raw is None or b"\x00" in raw[:8192]:
+        if text is None:
             continue
 
-        text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
         lines = text.split("\n")
 
-        if rel in ctx.tracked_set:
-            _check_denylist(rel, lines, denylist, findings)
+        if denylist and rel != DENYLIST_REL and rel in ctx.tracked_set:
+            lower_text = text.lower()
+            active = [rule for rule in denylist if rule.lower in lower_text]
+
+            if active:
+                for idx, line in enumerate(lines, 1):
+                    for rule in active:
+                        if rule.pattern.search(line):
+                            findings.append(Finding(rel, idx, "AI010", "CRITICAL", f"public-surface denylist term '{rule.term}' matched"))
 
         ext = Path(rel).suffix.lower()
 
