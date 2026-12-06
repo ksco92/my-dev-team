@@ -145,17 +145,40 @@ printf '999999\n' >"$stale_lock/pid"
 "$GL" reset cfg/repo 7 >/dev/null
 check "reset removes stale lock directory" "$(test -d "$stale_lock" && echo present || echo gone)" "gone"
 
-# Concurrent record calls do not clobber each other.
-(
-  "$GL" record conc/repo 1 pr-reviewer PASS 0 hc1 sonnet >/dev/null &
-  "$GL" record conc/repo 1 code-health PASS 0 hc1 sonnet >/dev/null &
-  "$GL" record conc/repo 1 oss-reviewer PASS 0 hc1 sonnet >/dev/null &
-  "$GL" record conc/repo 1 security-review PASS 0 hc1 opus >/dev/null &
-  "$GL" record conc/repo 1 readme-writer PASS 0 hc1 sonnet >/dev/null &
+record_five_gates() {
+  local repo="$1" id="$2" head="$3"
+  "$GL" record "$repo" "$id" pr-reviewer PASS 0 "$head" sonnet >/dev/null &
+  "$GL" record "$repo" "$id" code-health PASS 0 "$head" sonnet >/dev/null &
+  "$GL" record "$repo" "$id" oss-reviewer PASS 0 "$head" sonnet >/dev/null &
+  "$GL" record "$repo" "$id" security-review PASS 0 "$head" opus >/dev/null &
+  "$GL" record "$repo" "$id" readme-writer PASS 0 "$head" sonnet >/dev/null &
   wait
-)
+}
+
+# Concurrent record calls do not clobber each other.
+record_five_gates conc/repo 1 hc1
 check "concurrent records preserve all 5 gates" \
   "$("$GL" check conc/repo 1 hc1 --repo-dir "$TMP" >/dev/null 2>&1; echo $?)" "0"
+
+for round in 1 2 3 4 5; do
+  record_five_gates conc/repo 2 "hr$round"
+  check "concurrent records round $round preserve all 5 gates" \
+    "$("$GL" check conc/repo 2 "hr$round" --repo-dir "$TMP" >/dev/null 2>&1; echo $?)" "0"
+done
+
+stale_conc_lock="$GATE_LEDGER_ROOT/conc__repo/3.json.lock"
+mkdir -p "$stale_conc_lock"
+printf '999999\n' >"$stale_conc_lock/pid"
+record_five_gates conc/repo 3 hcs1
+check "concurrent records racing on stale lock preserve all 5 gates" \
+  "$("$GL" check conc/repo 3 hcs1 --repo-dir "$TMP" >/dev/null 2>&1; echo $?)" "0"
+
+stale_reclaim_lock="$GATE_LEDGER_ROOT/conc__repo/4.json.lock"
+mkdir -p "$stale_reclaim_lock" "${stale_reclaim_lock}.reclaim"
+printf '999999\n' >"$stale_reclaim_lock/pid"
+printf '999999\n' >"${stale_reclaim_lock}.reclaim/pid"
+check "stale reclaim lock does not block reclaiming stale lock" \
+  "$("$GL" record conc/repo 4 pr-reviewer PASS 0 hsr1 sonnet >/dev/null 2>&1; echo $?)" "0"
 
 echo "$pass passed, $fail failed"
 (( fail == 0 ))

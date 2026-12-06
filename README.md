@@ -8,7 +8,7 @@ stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md
 It reads `DEV_PROCESS.md` from the repository root, falling back to `~/.claude/DEV_PROCESS.md` and
 then to a built-in default.
 
-Status (December 2026): active development (v0.22.1); supports Claude Code, Antigravity, and Pi.
+Status (December 2026): active development (v0.22.2); supports Claude Code, Antigravity, and Pi.
 
 ## Contents
 

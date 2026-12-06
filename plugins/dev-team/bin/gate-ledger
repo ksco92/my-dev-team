@@ -99,14 +99,36 @@ ledger_path() {
   printf '%s/%s/%s.json' "$LEDGER_ROOT" "$slug" "$id"
 }
 
+reclaim_stale_lock() {
+  local lockdir="$1" expected="$2"
+  local reclaim="${lockdir}.reclaim" rpid="" cur="" rc=1
+  if ! mkdir "$reclaim" 2>/dev/null; then
+    rpid="$(cat "$reclaim/pid" 2>/dev/null || true)"
+    if [[ "$rpid" =~ ^[0-9]+$ ]] && ! kill -0 "$rpid" 2>/dev/null; then
+      release_lock "$reclaim"
+    fi
+    return 1
+  fi
+  printf '%s\n' "$$" > "$reclaim/pid" 2>/dev/null || true
+  cur="$(cat "$lockdir/pid" 2>/dev/null || true)"
+  if [[ -n "$cur" && "$cur" == "$expected" ]] && ! kill -0 "$cur" 2>/dev/null; then
+    if rm -f "$lockdir/pid" 2>/dev/null && rmdir "$lockdir" 2>/dev/null; then
+      rc=0
+    fi
+  fi
+  release_lock "$reclaim"
+  return "$rc"
+}
+
 acquire_lock() {
   local lockdir="$1" attempts=0 holder=""
   while ! mkdir "$lockdir" 2>/dev/null; do
     if [[ -f "$lockdir/pid" ]]; then
       holder="$(cat "$lockdir/pid" 2>/dev/null || true)"
       if [[ "$holder" =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then
-        release_lock "$lockdir"
-        continue
+        if reclaim_stale_lock "$lockdir" "$holder"; then
+          continue
+        fi
       fi
     fi
     attempts=$((attempts + 1))
@@ -215,7 +237,11 @@ cmd_reset() {
   local lockdir="${path}.lock" holder=""
   if [[ -d "$lockdir" ]]; then
     holder="$(cat "$lockdir/pid" 2>/dev/null || true)"
-    if [[ ! "$holder" =~ ^[0-9]+$ ]] || ! kill -0 "$holder" 2>/dev/null; then
+    if [[ "$holder" =~ ^[0-9]+$ ]]; then
+      if ! kill -0 "$holder" 2>/dev/null; then
+        reclaim_stale_lock "$lockdir" "$holder" || true
+      fi
+    else
       release_lock "$lockdir"
     fi
   fi
