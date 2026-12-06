@@ -78,9 +78,13 @@ deeper; you flag what you see.)
 covered? Mocks where they should not be (the database in an integration test)? Coverage of changed
 lines vs the project bar? A regression test for every bug fix? For every control the PR adds, ask
 what happens if you revert it — a "root-cause fix makes the guard redundant" claim is where mutation
-coverage dies, so revert the guard and run the suite. Fixtures must sit exactly on the boundary they
-pin; verify by mutation (flip `<=` to `<`, drop the tie-break, swap the array) that the suite goes
-red. When a boundary or failure path is untested, the finding names the test:
+coverage dies, so revert the guard and verify the targeted test file fails. Fixtures must sit
+exactly on the boundary they pin; verify by mutation (flip `<=` to `<`, drop the tie-break, swap the
+array) that the targeted test file goes red, running the full suite once on the unmutated head. When
+an automated mutation runner (`max-lint mutate --diff <base>` or `cargo mutants`) has already passed
+on the PR's changed files, skip manual AST/operator/boundary mutations and restrict manual scratch
+probes to semantic checks (reverting a bug fix, concurrency or regex invariants). When a boundary or
+failure path is untested, the finding names the test:
 `Missing test: when <input>, <expected behavior>` at `<file>`, with the reproducer
 `reviewer-baseline.md` requires.
 
