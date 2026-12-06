@@ -245,6 +245,11 @@ merge _is_ the PR for gate purposes, and the hook guards `git merge` on main the
 
 ### 5.1 The five gates
 
+Before launching any review gates on a PR head (both the first round and every fix round), run
+`${CLAUDE_PLUGIN_ROOT}/bin/preflight-scan --scope=diff` as a pre-gate check. If it exits non-zero,
+send its findings straight back to the implementer without spawning the five LLM review gates, and
+re-run it after the fix push until it exits `0`.
+
 Run every required gate on the PR head, in parallel where the mechanism allows. By default all five
 gates run; a repository may configure a subset via the optional `gates:` key in its `DEV_PROCESS.md`
 frontmatter (read by `gate-ledger check --repo-dir`). Reviewer tier ≥ implementer tier always. `D`

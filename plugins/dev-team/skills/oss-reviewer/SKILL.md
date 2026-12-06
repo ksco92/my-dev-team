@@ -76,16 +76,16 @@ separators, Sphinx docstrings enforced by `pydoclint`/`max-lint`, mypy narrowing
 ## Phase 1 — Deterministic preflight scan (BINDING)
 
 Run `${CLAUDE_PLUGIN_ROOT}/bin/preflight-scan --scope=<diff|full> --repo <probe>` (adding
-`--base <base-ref>` in diff mode). Every finding it prints (`AI001`–`AI009`, `DOC003`, etc.) is a
-verified finding; do not manually re-grep patterns `preflight-scan` already checked.
+`--base <base-ref>` in diff mode). Every finding it prints (`AI001`–`AI011`, `DOC003`, `CH008`,
+etc.) is a verified finding; do not manually re-grep patterns `preflight-scan` already checked.
 
 ## Phase 2 — LICENSE audit
 
 1. `LICENSE` (or `LICENSE.md`, `LICENSE.txt`, `COPYING`) exists at repo root (BLOCKER if missing).
 2. Machine-detectable SPDX body (`licensee detect <repo>` if installed, else verify standard text;
    CRITICAL if undetectable).
-3. License declared in `pyproject.toml` / `package.json` / `Cargo.toml` matches `LICENSE` (BLOCKER
-   on mismatch).
+3. License declared in `pyproject.toml` / `package.json` / `Cargo.toml` and plugin/marketplace
+   manifests matches `LICENSE` (`DOC003`, BLOCKER on mismatch).
 4. Plausible copyright line (`Copyright (c) YYYY <name>`, or `NOTICE` for Apache-2.0); unfilled
    `<COPYRIGHT HOLDER>` is a BLOCKER (the unmodified Apache-2.0 appendix is not a placeholder).
 
@@ -111,11 +111,11 @@ Compute a 0–20 gestalt score by summing contributions (each counted at most on
 | README install for unpublished package (§4.8)      | +2           |
 | Committed agent transcript (`AI005` / §5.2)        | +2           |
 | Placeholder author metadata (`AI008` / §5.3)       | +2           |
-| Em-dash density > 1.5 per 100w (§4.12)             | +2           |
-| Em-dash density 0.8–1.5 per 100w (§4.12)           | +1           |
+| Em-dash density > 1.5 per 100w (`AI011` / §4.12)   | +2           |
+| Em-dash density 0.8–1.5 per 100w (`AI011` / §4.12) | +1           |
 | 3+ contrastive-negation patterns (§4.12)           | +1           |
 | Chat-leak / sycophancy markers (`AI003`)           | +2           |
-| Test-suite anti-patterns (§4.4)                    | +2           |
+| Test-suite anti-patterns (`CH008` / §4.4)          | +2           |
 | Git-history shape 3 signals (§5.7)                 | +2           |
 | Git-history shape 4–5 signals (§5.7)               | +3           |
 | Tool configs for absent languages (`AI009` / §5.4) | +1           |

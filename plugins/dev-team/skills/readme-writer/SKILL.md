@@ -204,8 +204,10 @@ is affected and return `VERDICT: PASS` with `FINDINGS: 0` without re-running the
 mode (pre-release/audit) = the whole README against the whole repo.
 
 Run `${CLAUDE_PLUGIN_ROOT}/bin/preflight-scan --scope=<diff|full> --repo <probe>` first for
-mechanical doc checks (`DOC001` duplicate headings, `DOC002` broken relative links, `DOC003`
-LICENSE, `DOC004` missing CI badge, `AI008` README placeholders, `CH004` rustdoc links in Markdown).
+mechanical doc checks (`DOC001` duplicate headings, `DOC002` broken relative links, `DOC003` LICENSE
+and manifest license alignment, `DOC004` missing CI badge, `DOC005` README status date/version
+drift, `DOC006` README/manifest description alignment, `DOC007` README ToC/License position/badge
+cap, `AI008` README placeholders, `AI011` em-dash density, `CH004` rustdoc links in Markdown).
 
 Checklist (each item is a concrete check):
 

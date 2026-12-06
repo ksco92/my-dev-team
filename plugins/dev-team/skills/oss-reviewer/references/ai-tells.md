@@ -3,12 +3,13 @@
 Companion reference for the `oss-reviewer` skill. Loaded during Phase 3 **after** running
 `${CLAUDE_PLUGIN_ROOT}/bin/preflight-scan`.
 
-Deterministic/regex tells (`AI001`–`AI009`: task/PR leftovers, `TODO`/`FIXME`/`XXX`/`HACK` and
+Deterministic/regex tells (`AI001`–`AI011`: task/PR leftovers, `TODO`/`FIXME`/`XXX`/`HACK` and
 deferral crumbs, chat-leak/narration comments and status-emoji logs, banned prose vocabulary,
 committed agent transcripts, committed build artifacts, personal machine paths, placeholder
-author/README metadata, absent-language configs; plus `CH001`–`CH006` and `DOC001`–`DOC004`) are
-enforced mechanically by `preflight-scan` and are not repeated here. Correctness bugs belong to
-`pr-reviewer`; comment ratios, doc-comment budgets, and single-use helpers belong to `code-health`.
+author/README metadata, absent-language configs, repo-local public-surface denylist, doc em-dash
+density; plus `CH001`–`CH008` and `DOC001`–`DOC007`) are enforced mechanically by `preflight-scan`
+and are not repeated here. Correctness bugs belong to `pr-reviewer`; comment ratios, doc-comment
+budgets, and single-use helpers belong to `code-health`.
 
 This catalog covers only the **structural and judgment tells** a static regex cannot decide.
 
@@ -40,7 +41,8 @@ from the CLI layer).
 - Unfalsifiable downstream-invariant tests whose assertion passes even when the feature under test
   is reverted.
 - Cross-test-file private helper duplication (same 10+ line fixture builder copy-pasted across test
-  files instead of living in `conftest.py` or a shared test helper).
+  files instead of living in `conftest.py` or a shared test helper; Python top-level helpers are
+  checked by `CH008`).
 - Tests that read the developer's ambient environment variables or home directory for "default"
   assertions instead of isolating them.
 
@@ -90,7 +92,8 @@ generations.
 
 ### 4.12 Prose tells beyond vocabulary (INFO / HIGH at cluster)
 
-- High em-dash density (>0.8 per 100 words in docs; >1.5 is HIGH).
+- High em-dash density (>0.8 per 100 words in docs; >1.5 is HIGH; `README.md` and `docs/**/*.md` are
+  checked by `AI011`).
 - Repeated contrastive-negation cadence ("It's not just X — it's Y", 3+ occurrences in one doc).
 - Universal-appeal closing phrasing ("Whether you're a seasoned X or just getting started...").
 - Delivery-plan or internal-review vocabulary leaking into deployed descriptions, public docs, or

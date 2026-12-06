@@ -38,8 +38,9 @@ You do **not**:
 
 1. Run `${CLAUDE_PLUGIN_ROOT}/bin/preflight-scan --scope=<diff|full> --repo <probe>` first for
    mechanical code-economy checks (`CH001` comment ratio > 40%, `CH002` documented absences, `CH003`
-   persuasion adverbs, `CH004` rustdoc links outside rustdoc, `CH005` triggerless `ponytail:`
-   markers, `CH006` duplicate `def test_`).
+   persuasion and defense phrases, `CH004` rustdoc links outside rustdoc, `CH005` triggerless
+   `ponytail:` markers, `CH006` duplicate `def test_`, `CH007` test-evidence and ordinal sibling
+   comments, `CH008` cross-file duplicate Python test helpers).
 2. **`${CLAUDE_PLUGIN_ROOT}/context/<stack>-coding-guide.md`** for each stack the review touches —
    its numbered sections and `## Learned patterns` are binding law; every rule is a review
    criterion.
