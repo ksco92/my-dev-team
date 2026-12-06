@@ -220,8 +220,8 @@ class DenyIndex:
     nexts: tuple[dict[str, int], ...]
     fail: tuple[int, ...]
     term_id: tuple[int, ...]
-    dict_link: tuple[int, ...]
-    has_unbounded: bool
+    unbounded_link: tuple[int, ...]
+    bounded_link: tuple[int, ...]
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -1435,6 +1435,8 @@ def _load_denylist(repo: Path) -> DenyIndex | None:
     seen: set[str] = set()
     nexts: list[dict[str, int]] = [{}]
     term_id: list[int] = [-1]
+    depth: list[int] = [0]
+    sample: list[str] = [""]
 
     for line in text.splitlines():
         term = line.strip()
@@ -1449,11 +1451,13 @@ def _load_denylist(repo: Path) -> DenyIndex | None:
         rules.append(DenyRule(term, len(lower), word_bounded))
         state = 0
 
-        for ch in lower:
+        for pos, ch in enumerate(lower, 1):
             if ch not in nexts[state]:
                 nexts[state][ch] = len(nexts)
                 nexts.append({})
                 term_id.append(-1)
+                depth.append(pos)
+                sample.append(lower)
 
             state = nexts[state][ch]
 
@@ -1462,8 +1466,10 @@ def _load_denylist(repo: Path) -> DenyIndex | None:
     if not rules:
         return None
 
-    fail = [0] * len(nexts)
-    dict_link = [0] * len(nexts)
+    size = len(nexts)
+    fail = [0] * size
+    unbounded_link = [0] * size
+    bounded_link = [0] * size
     queue: deque[int] = deque(nexts[0].values())
 
     while queue:
@@ -1475,13 +1481,16 @@ def _load_denylist(repo: Path) -> DenyIndex | None:
             while f and ch not in nexts[f]:
                 f = fail[f]
 
-            fail[u] = nexts[f].get(ch, 0)
-            dict_link[u] = fail[u] if term_id[fail[u]] != -1 else dict_link[fail[u]]
+            fu = nexts[f].get(ch, 0)
+            fail[u] = fu
+            ftid = term_id[fu]
+            is_unb = ftid != -1 and not rules[ftid].word_bounded
+            unbounded_link[u] = fu if is_unb else unbounded_link[fu]
+            is_bnd = ftid != -1 and rules[ftid].word_bounded and WORD_CHAR_RE.match(sample[u][depth[u] - depth[fu] - 1]) is None
+            bounded_link[u] = fu if is_bnd else bounded_link[fu]
             queue.append(u)
 
-    has_unbounded = any(not rule.word_bounded for rule in rules)
-
-    return DenyIndex(tuple(rules), tuple(nexts), tuple(fail), tuple(term_id), tuple(dict_link), has_unbounded)
+    return DenyIndex(tuple(rules), tuple(nexts), tuple(fail), tuple(term_id), tuple(unbounded_link), tuple(bounded_link))
 
 
 def _scan_denylist(
@@ -1502,12 +1511,14 @@ def _scan_denylist(
     nexts = deny_index.nexts
     fail = deny_index.fail
     term_id = deny_index.term_id
-    dict_link = deny_index.dict_link
-    has_unbounded = deny_index.has_unbounded
+    unbounded_link = deny_index.unbounded_link
+    bounded_link = deny_index.bounded_link
 
     for idx, line in enumerate(lines, 1):
         s = 0
         confirmed: set[int] = set()
+        seen_unbounded: set[int] = set()
+        seen_bounded: set[int] = set()
         lower = line.lower()
         n = len(lower)
 
@@ -1516,30 +1527,29 @@ def _scan_denylist(
                 s = fail[s]
 
             s = nexts[s].get(ch, 0)
-            d = s if term_id[s] != -1 else dict_link[s]
+            tid = term_id[s]
+            u = s if (tid != -1 and not rules[tid].word_bounded) else unbounded_link[s]
 
-            if not d:
+            while u and u not in seen_unbounded:
+                seen_unbounded.add(u)
+                confirmed.add(term_id[u])
+                u = unbounded_link[u]
+
+            if col + 1 < n and WORD_CHAR_RE.match(lower[col + 1]) is not None:
                 continue
 
-            right_word = col + 1 < n and WORD_CHAR_RE.match(lower[col + 1]) is not None
+            if tid != -1 and rules[tid].word_bounded and tid not in confirmed:
+                tlen = rules[tid].lower_len
 
-            if right_word and not has_unbounded:
-                continue
+                if col + 1 == tlen or WORD_CHAR_RE.match(lower[col - tlen]) is None:
+                    confirmed.add(tid)
 
-            while d:
-                rid = term_id[d]
-                d = dict_link[d]
+            b = bounded_link[s]
 
-                if rid in confirmed:
-                    continue
-
-                rule = rules[rid]
-
-                if not rule.word_bounded or (
-                    not right_word
-                    and (col + 1 == rule.lower_len or WORD_CHAR_RE.match(lower[col - rule.lower_len]) is None)
-                ):
-                    confirmed.add(rid)
+            while b and b not in seen_bounded:
+                seen_bounded.add(b)
+                confirmed.add(term_id[b])
+                b = bounded_link[b]
 
         for rid in sorted(confirmed):
             findings.append(Finding(rel, idx, "AI010", "CRITICAL", f"public-surface denylist term '{rules[rid].term}' matched"))
