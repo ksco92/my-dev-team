@@ -402,25 +402,23 @@ def build_fixture(root):
     """Build fixture tree."""
     a = root / "a"
     a.mkdir()
+
     b = root / "b"
-    b.mkdir()
-    c = b / "c.txt"
-    c.write_text("x")
-    return c
+
+    return b
 PY
 cat >"$ext_repo/tests/test_alpha.py" <<'PY'
 """Alpha tests."""
 
 
 def build_fixture(root):
-    """Alpha docstring."""
+    """
+    Alpha docstring.
+    """
     a = root / "a"
     a.mkdir()
     b = root / "b"
-    b.mkdir()
-    c = b / "c.txt"
-    c.write_text("x")
-    return c
+    return b
 
 
 def short_helper(x):
@@ -430,7 +428,7 @@ def short_helper(x):
 
 
 def span_short_helper(x):
-    """Only three statements even across nine lines."""
+    """Only three statements even across eight lines."""
     a = x + 1
 
     b = a + 2
@@ -440,8 +438,10 @@ def span_short_helper(x):
 
 
 def four_stmt_short_span(x):
+    """Four statements across seven lines."""
     a = x + 1
     b = a + 2
+
     c = b + 3
     return c
 PY
@@ -478,11 +478,10 @@ def make_fixture_copy(root):
     """Different name and docstring."""
     a = root / "a"
     a.mkdir()
+
     b = root / "b"
-    b.mkdir()
-    c = b / "c.txt"
-    c.write_text("x")
-    return c
+
+    return b
 
 
 def short_helper(x):
@@ -492,7 +491,7 @@ def short_helper(x):
 
 
 def span_short_helper(x):
-    """Only three statements even across nine lines."""
+    """Only three statements even across eight lines."""
     a = x + 1
 
     b = a + 2
@@ -502,8 +501,10 @@ def span_short_helper(x):
 
 
 def four_stmt_short_span(x):
+    """Four statements across seven lines."""
     a = x + 1
     b = a + 2
+
     c = b + 3
     return c
 
@@ -560,7 +561,6 @@ check "CH008 flags cross-file duplicate Python helper on in-scope file and skips
 check "CH008 emits twice in full mode across both test files" \
   "$("$SCAN" --scope=full --repo "$ext_repo" 2>&1 | grep -c '\[CH008\] (HIGH)')" "2"
 
-# MPL-2.0 secondary GPL mention, trailing OR, deep nesting, DOC007/AI011 exact boundaries
 bound_repo="$TMP/boundaries"
 mkdir -p "$bound_repo/docs" "$bound_repo/tests"
 git_clean "$bound_repo" init -q -b main
@@ -578,12 +578,16 @@ cat >"$bound_repo/package.json" <<'JSON'
   "description": "MPL boundary demo."
 }
 JSON
+fresh_90_month="$(python3 -c 'import datetime; c = datetime.date.today() - datetime.timedelta(days=90); print(c.strftime("%B %Y"))')"
+stale_90_month="$(python3 -c 'import datetime; c = datetime.date.today() - datetime.timedelta(days=90); p = c.replace(day=1) - datetime.timedelta(days=1); print(p.strftime("%B %Y"))')"
 {
   echo '# MPL Demo'
   echo ''
   for i in $(seq 1 7); do echo "![b$i](https://img.shields.io/badge/b-$i-blue)"; done
   echo ''
   echo 'MPL boundary demo.'
+  echo ''
+  echo "Status ($fresh_90_month): active development."
   echo ''
   echo '## API'
   echo ''
@@ -593,12 +597,16 @@ JSON
 - [`func_2`](#func_2)
 TOC
   echo ''
-  for i in $(seq 1 88); do echo "Line $i."; done
+  for i in $(seq 1 86); do echo "Line $i."; done
 } >"$bound_repo/README.md"
 {
   for i in $(seq 1 98); do printf 'w%s ' "$i"; done
   printf 'a—b—c—d—e\n'
 } >"$bound_repo/docs/words_99.md"
+{
+  for i in $(seq 1 98); do printf 'w%s ' "$i"; done
+  printf 'one—dash two—dash\n'
+} >"$bound_repo/docs/w100.md"
 {
   for i in $(seq 1 124); do printf 'w%s ' "$i"; done
   printf 'one—dash\n'
@@ -614,35 +622,37 @@ TOC
 git_clean "$bound_repo" add -A
 git_clean "$bound_repo" commit -q -m "mpl and boundaries"
 bound_out="$("$SCAN" --scope=full --repo "$bound_repo" 2>&1)"
-check "MPL-2.0, 7 badges, backticked ToC, and <=0.80 AI011 pass cleanly" \
-  "$(grep -cE '\[(DOC003|DOC007)\]' <<<"$bound_out")" "0"
+check "MPL-2.0, 7 badges, backticked ToC, and 90-day boundary fresh status pass cleanly" \
+  "$(grep -cE '\[(DOC003|DOC005|DOC007)\]' <<<"$bound_out")" "0"
 check "AI011 skips 99-word doc and <=0.80/100w doc" \
   "$(grep -cE '(words_99|exact_080)\.md:.*\[AI011\]' <<<"$bound_out")" "0"
+check "AI011 flags exact 100-word doc with 2 dashes as HIGH" "$(grep -c 'w100\.md:1: \[AI011\] (HIGH)' <<<"$bound_out")" "1"
 check "AI011 grades exact 1.50/100w as INFO" "$(grep -c 'exact_150\.md:1: \[AI011\] (INFO)' <<<"$bound_out")" "1"
 check "AI011 grades 1.51/100w as HIGH" "$(grep -c 'above_150\.md:1: \[AI011\] (HIGH)' <<<"$bound_out")" "1"
 
-# DOC007 line count boundary: 99 lines clean, 100 lines flagged
 rm -f "$bound_repo/docs/"*.md
 {
   echo '# MPL Demo'
   echo ''
   echo 'MPL boundary demo.'
   echo ''
+  echo "Status ($stale_90_month): active development."
+  echo ''
   echo '## API'
   echo ''
-  for i in $(seq 1 93); do echo "Line $i."; done
+  for i in $(seq 1 91); do echo "Line $i."; done
 } >"$bound_repo/README.md"
 git_clean "$bound_repo" add -A
 git_clean "$bound_repo" commit -q -m "99 lines"
-check "DOC007 allows 99-line README without ToC" \
-  "$("$SCAN" --scope=full --repo "$bound_repo" 2>&1 | grep -c '\[DOC007\]')" "0"
-echo "Line 94." >>"$bound_repo/README.md"
+bound_99_out="$("$SCAN" --scope=full --repo "$bound_repo" 2>&1)"
+check "DOC007 allows 99-line README without ToC" "$(grep -c '\[DOC007\]' <<<"$bound_99_out")" "0"
+check "DOC005 flags month-end >90 days ago as MEDIUM" "$(grep -c '\[DOC005\] (MEDIUM)' <<<"$bound_99_out")" "1"
+echo "Line 92." >>"$bound_repo/README.md"
 git_clean "$bound_repo" add README.md
 git_clean "$bound_repo" commit -q -m "100 lines"
 check "DOC007 flags 100-line README without ToC" \
   "$("$SCAN" --scope=full --repo "$bound_repo" 2>&1 | grep -c '\[DOC007\]')" "1"
 
-# MPL-2.0 vs GPL-2.0 mismatch and trailing OR syntax error
 git_clean "$bound_repo" checkout -q -b feat/mpl-bad
 cat >"$bound_repo/package.json" <<'JSON'
 {
@@ -657,9 +667,8 @@ git_clean "$bound_repo" commit -q -m "gpl mismatch"
 check "MPL-2.0 LICENSE rejects GPL-2.0 manifest (DOC003)" \
   "$("$SCAN" --scope=diff --base main --repo "$bound_repo" 2>&1 | grep -c '\[DOC003\] (BLOCKER)')" "1"
 
-# Deeply nested SPDX, TOML, AST, and trailing OR do not crash (never exit 2)
 nest_repo="$TMP/nest"
-mkdir -p "$nest_repo/tests"
+mkdir -p "$nest_repo/tests" "$nest_repo/src" "$nest_repo/.claude-plugin"
 git_clean "$nest_repo" init -q -b main
 cat >"$nest_repo/LICENSE" <<'LIC'
 MIT License
@@ -676,13 +685,11 @@ cat >"$nest_repo/package.json" <<JSON
 JSON
 python3 -c '
 import pathlib
-p = pathlib.Path("'"$nest_repo"'/pyproject.toml")
-p.write_text("[project]\nname = \"nest-demo\"\nlicense = \"MIT OR\"\ndep = " + "[" * 1500 + "1" + "]" * 1500 + "\n")
-'
-python3 -c '
-import pathlib
-p = pathlib.Path("'"$nest_repo"'/tests/test_nest.py")
-p.write_text(
+pathlib.Path("'"$nest_repo"'/.claude-plugin/plugin.json").write_text("{\"name\": \"nest\", \"big\": " + "9" * 5000 + "}\n")
+pathlib.Path("'"$nest_repo"'/Cargo.toml").write_text("[package]\nname = \"nest\"\nversion = \"1.0.0\"\nbig = " + "9" * 5000 + "\n")
+pathlib.Path("'"$nest_repo"'/pyproject.toml").write_text("[project]\nname = \"nest-demo\"\nlicense = \"MIT OR\"\ndep = " + "[" * 1500 + "1" + "]" * 1500 + "\n")
+pathlib.Path("'"$nest_repo"'/src/peg.py").write_text("(" * 2000 + "1" + ")" * 2000 + "\n# TODO: still scanned\n")
+pathlib.Path("'"$nest_repo"'/tests/test_nest.py").write_text(
     "\"\"\"Deep AST.\"\"\"\n\n\ndef make_deep(x):\n    a = 1\n    b = 2\n    c = 3\n    d = 4\n    e = 5\n    f = 6\n    return "
     + " + ".join(["x"] * 1500)
     + "\n\n\ndef test_dup() -> None:\n    assert True\n\n\ndef test_dup() -> None:\n    assert True\n"
@@ -692,12 +699,13 @@ git_clean "$nest_repo" add -A
 git_clean "$nest_repo" commit -q -m "deep nest"
 nest_out="$("$SCAN" --scope=full --repo "$nest_repo" 2>&1)"
 nest_rc=$?
-check "deep nesting + trailing OR returns 1 (never exits 2)" "$nest_rc" "1"
+check "deep nesting + oversized ints + PEG overflow returns 1 (never exits 2)" "$nest_rc" "1"
 check "deep SPDX triggers DOC003" "$(grep -c 'package\.json:.*\[DOC003\] (BLOCKER)' <<<"$nest_out")" "1"
-check "deep TOML skips cleanly while test_nest still reports CH006" \
+check "deep TOML and oversized JSON/TOML skip cleanly while test_nest reports CH006" \
   "$(grep -c 'tests/test_nest\.py:.*\[CH006\] (HIGH)' <<<"$nest_out")" "1"
+check "PEG-overflowing Python file still scans lines for AI002" \
+  "$(grep -c 'src/peg\.py:.*\[AI002\] (CRITICAL)' <<<"$nest_out")" "1"
 
-# Trailing OR alone against matching MIT LICENSE fails DOC003
 trail_repo="$TMP/trail-or"
 mkdir -p "$trail_repo"
 git_clean "$trail_repo" init -q -b main
