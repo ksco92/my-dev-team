@@ -8,7 +8,7 @@ stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md
 It reads `DEV_PROCESS.md` from the repository root, falling back to `~/.claude/DEV_PROCESS.md` and
 then to a built-in default.
 
-Status (December 2026): active development (v0.21.1); supports Claude Code, Antigravity, and Pi.
+Status (December 2026): active development (v0.22.0); supports Claude Code, Antigravity, and Pi.
 
 ## Contents
 
@@ -129,8 +129,8 @@ does nothing without it; the exact patterns are defined in that script.
 
 ## Preflight scan
 
-`plugins/dev-team/bin/preflight-scan` runs deterministic mechanical checks (`AI001`–`AI009` AI
-tells, `CH001`–`CH006` code-health checks, `DOC001`–`DOC004` README/doc checks) over a diff
+`plugins/dev-team/bin/preflight-scan` runs deterministic mechanical checks (`AI001`–`AI011` AI
+tells, `CH001`–`CH008` code-health checks, `DOC001`–`DOC007` README/doc checks) over a diff
 (`--scope=diff`) or tracked tree (`--scope=full`) so implementers and review gates catch mechanical
 defects before semantic review.
 

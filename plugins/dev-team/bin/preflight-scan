@@ -11,6 +11,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+import calendar
+import datetime
+import hashlib
 import io
 import json
 import re
@@ -18,6 +21,8 @@ import stat
 import subprocess
 import sys
 import tokenize
+import tomllib
+from collections import deque
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -25,9 +30,18 @@ SOURCE_EXTS = frozenset({".py", ".ts", ".tsx", ".js", ".jsx", ".rs", ".go", ".sh
 JS_TS_EXTS = frozenset({".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"})
 PRETTIER_EXTS = JS_TS_EXTS | frozenset({".md", ".json", ".yaml", ".yml", ".html", ".css", ".scss"})
 CONFIG_EXTS = frozenset({".json", ".toml", ".yaml", ".yml", ".ini", ".cfg"})
+ROOT_MANIFESTS = frozenset({
+    "package.json",
+    "pyproject.toml",
+    "Cargo.toml",
+    ".claude-plugin/plugin.json",
+    ".claude-plugin/marketplace.json",
+})
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_COMMENT_RATIO = 0.40
 MIN_RATIO_LINES = 20
+MAX_SPDX_DEPTH = 32
+SPDX_OPS = frozenset({"OR", "AND", "WITH", "(", ")"})
 
 TASK_LEFTOVER_RE = re.compile(
     r"(?:§\d+(?:\.\d+)*|"
@@ -76,15 +90,45 @@ DIRECT_ABSENCE_RE = re.compile(
 ERRORS_HEADER_RE = re.compile(r"#[ \t]*Errors\b", re.IGNORECASE)
 NEVER_FAILS_RE = re.compile(r"\b(?:never[ \t]+fails|does[ \t]+not[ \t]+fail)\b", re.IGNORECASE)
 PERSUASION_RE = re.compile(
-    r"\b(?:deliberately|critically|surprisingly|dramatically|drop-in|exact[ \t]+same|overwhelming)\b",
+    r"\b(?:deliberately|critically|surprisingly|dramatically|drop-in|exact[ \t]+same|overwhelming|"
+    r"genuinely|precisely|perfectly|faithful|faithfully[ \t]+reproduced|exactly[ \t]+like|"
+    r"not[ \t]+a[ \t]+gap|rare[ \t]+in[ \t]+practice|accepted,[ \t]+documented[ \t]+limitation)\b",
+    re.IGNORECASE,
+)
+TEST_EVIDENCE_RE = re.compile(r"\b(?:confirmed[ \t]+empirically|verified[ \t]+against)\b", re.IGNORECASE)
+ORDINAL_SIBLING_RE = re.compile(
+    r"\b(?:the[ \t]+previous[ \t]+test|the[ \t]+test[ \t]+above|the[ \t]+test[ \t]+below)\b",
     re.IGNORECASE,
 )
 RUSTDOC_LINK_RE = re.compile(r"\[`crate::[^`]+`\]")
 INLINE_CODE_RE = re.compile(r"``.*?``|`[^`]*`")
+CODE_LABEL_LINK_RE = re.compile(r"\[`([^`\n]++)`\]\(")
 PONYTAIL_RE = re.compile(r"\bponytail:(.*)$", re.IGNORECASE)
 SPHINX_FIELD_RE = re.compile(r"^[ \t]*:(?:param|type|return|returns|rtype|yield|yields|ytype|raises|raise|ivar|cvar|var)\b")
 DOCSTRING_DELIMITER_RE = re.compile(r'^[rRuUfFbB]{0,2}(?:"""|\'\'\')$')
 BADGE_RE = re.compile(r"actions/workflows/[^/\s)\"']+/badge\.svg|img\.shields\.io/github/actions/workflow")
+BADGE_IMAGE_RE = re.compile(r"!\[[^\[\]]*+\]\([^()\s]++\)|!\[[^\[\]]++\]\[[^\[\]]++\]|<img\b", re.IGNORECASE)
+LINKED_BADGE_RE = re.compile(r"\[!\[[^\[\]]*+\]\([^()\s]++\)\]\([^()\s]++\)")
+HTML_IMG_TAG_RE = re.compile(r"<img\b[^<>]*+>", re.IGNORECASE)
+HTML_EMPTY_ANCHOR_RE = re.compile(r"<a\b[^<>]*+>[ \t]*+</a>", re.IGNORECASE)
+TOC_PREFIX_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+")
+ANCHOR_LINK_RE = re.compile(r"\[[^\[\]]++\]\(#[^()\s]++\)")
+LICENSE_KEY_RE = re.compile(r'^[ \t]*(?:"license"|license)[ \t]*[:=]')
+DESC_KEY_RE = re.compile(r'^[ \t]*(?:"description"|description)[ \t]*[:=]')
+GPL_TITLE_RE = re.compile(r"(?im)^[ \t]*GNU GENERAL PUBLIC LICENSE(?:[,\s]+Version[ \t]+([23])\b[^\n]*)?[ \t]*$")
+GPL_VERSION_RE = re.compile(r"(?im)^[ \t]*Version[ \t]+([23])\b")
+STATUS_LINE_RE = re.compile(
+    r"^[ \t]*(?:\*\*|__)?Status[ \t]*\([ \t]*([A-Za-z]+)\.?[ \t]+(\d{4})[ \t]*\)[ \t]*(?:\*\*|__)?[ \t]*:"
+)
+SEMVER_TOKEN_RE = re.compile(
+    r"\bv(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)"
+)
+DENYLIST_REL = ".claude/public-surface-deny.txt"
+MONTH_MAP = {
+    **{calendar.month_name[m].lower(): m for m in range(1, 13)},
+    **{calendar.month_abbr[m].lower(): m for m in range(1, 13)},
+    "sept": 9,
+}
 TRANSCRIPT_PATTERNS = (
     re.compile(r"^\.specstory/history/.*\.md$"),
     re.compile(r"^\.aider\.(?:input\.history|chat\.history\.md)$"),
@@ -106,17 +150,7 @@ ARTIFACT_PATTERNS = (
 )
 MD_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 MD_LINK_RE = re.compile(r"(?<!!)\[[^\[\]]+\]\(([^)\s]+)\)")
-LICENSE_BODIES = (
-    "MIT License",
-    "Apache License",
-    "GNU GENERAL PUBLIC LICENSE",
-    "BSD 3-Clause",
-    "BSD 2-Clause",
-    "ISC License",
-    "Mozilla Public License",
-    "Boost Software License",
-    "The Unlicense",
-)
+WORD_CHAR_RE = re.compile(r"\w")
 
 
 @dataclass(frozen=True)
@@ -128,6 +162,66 @@ class Finding:
     rule: str
     severity: str
     message: str
+
+
+@dataclass(frozen=True)
+class ScanContext:
+    """Immutable repository file lists and scope metadata."""
+
+    repo: Path
+    all_tracked: list[str]
+    in_scope: list[str]
+    tracked_set: frozenset[str]
+    scope_set: frozenset[str]
+    scope: str
+
+
+@dataclass(frozen=True)
+class ManifestData:
+    """License, version, and description metadata parsed from one manifest."""
+
+    rel: str
+    licenses: tuple[tuple[str, int], ...]
+    version: str | None
+    descriptions: tuple[tuple[str, int], ...]
+
+
+@dataclass(frozen=True)
+class HelperDef:
+    """Top-level Python test helper definition location."""
+
+    rel: str
+    line: int
+    name: str
+
+
+@dataclass(frozen=True)
+class LicenseBody:
+    """SPDX recognition result for a root LICENSE file."""
+
+    is_standard: bool
+    spdx_ids: frozenset[str]
+
+
+@dataclass(frozen=True)
+class DenyRule:
+    """Compiled repo-local public-surface denylist term."""
+
+    term: str
+    lower_len: int
+    word_bounded: bool
+
+
+@dataclass(frozen=True)
+class DenyIndex:
+    """Compiled Aho-Corasick automaton for repo-local denylist terms."""
+
+    rules: tuple[DenyRule, ...]
+    nexts: tuple[dict[str, int], ...]
+    fail: tuple[int, ...]
+    term_id: tuple[int, ...]
+    unbounded_link: tuple[int, ...]
+    bounded_link: tuple[int, ...]
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -157,13 +251,13 @@ def _is_test_path(rel: str) -> bool:
     return name.startswith("test_") or ".test." in name or ".spec." in name or name.endswith("_test.py")
 
 
-def _read_repo_bytes(repo: Path, rel: str) -> bytes | None:
+def _read_repo_text(repo: Path, rel: str) -> str | None:
     """
-    Safely read a regular, non-symlink file inside ``repo`` up to ``MAX_FILE_BYTES``.
+    Safely read a regular, non-symlink UTF-8 text file inside ``repo`` up to ``MAX_FILE_BYTES``.
 
     :param repo: resolved repository root directory.
     :param rel: repository-relative file path.
-    :return: file bytes, or None when skipped (symlink, non-regular, outside repo, oversized, or unreadable).
+    :return: LF-normalized UTF-8 text, or None when skipped (symlink, binary, outside repo, oversized, or unreadable).
     """
     full = repo / rel
 
@@ -178,9 +272,14 @@ def _read_repo_bytes(repo: Path, rel: str) -> bytes | None:
         if not resolved.is_relative_to(repo):
             return None
 
-        return resolved.read_bytes()
+        raw = resolved.read_bytes()
     except OSError:
         return None
+
+    if b"\x00" in raw[:8192]:
+        return None
+
+    return raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _split_nul(raw: str) -> list[str]:
@@ -246,6 +345,646 @@ def _list_files(repo: Path, scope: str, base: str | None) -> tuple[list[str], li
     return all_tracked, all_tracked
 
 
+def _find_key_line(lines: list[str], pat: re.Pattern[str], after: int = 0) -> int:
+    """
+    Return the 1-based line number matching ``pat`` after 1-based line ``after``.
+
+    :param lines: physical manifest lines.
+    :param pat: compiled key line regex.
+    :param after: 1-based line offset before which lines are skipped.
+    :return: 1-based line number of the matched key, or 1 when not found.
+    """
+    for idx in range(after, len(lines)):
+        if pat.match(lines[idx]):
+            return idx + 1
+
+    return 1
+
+
+def _parse_json_manifest(rel: str, text: str, lines: list[str]) -> ManifestData | None:
+    """
+    Extract license, version, and description metadata from a JSON manifest.
+
+    :param rel: repository-relative manifest path.
+    :param text: UTF-8 manifest text.
+    :param lines: physical lines split on ``"\\n"``.
+    :return: parsed manifest data, or None on invalid/oversized/deeply nested JSON or non-object root.
+    """
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    except RecursionError:
+        return None
+
+    if not isinstance(data, dict):
+        return None
+
+    licenses: list[tuple[str, int]] = []
+    descriptions: list[tuple[str, int]] = []
+
+    if rel == ".claude-plugin/marketplace.json":
+        plugins = data.get("plugins")
+        entries = [data] + [p for p in plugins if isinstance(p, dict)] if isinstance(plugins, list) else [data]
+        lic_iter = iter(i for i, ln in enumerate(lines, 1) if LICENSE_KEY_RE.match(ln))
+        desc_iter = iter(i for i, ln in enumerate(lines, 1) if DESC_KEY_RE.match(ln))
+
+        for entry in entries:
+            lic = entry.get("license")
+
+            if isinstance(lic, str) and lic.strip():
+                licenses.append((lic.strip(), next(lic_iter, 1)))
+
+            desc = entry.get("description")
+
+            if isinstance(desc, str) and desc.strip():
+                descriptions.append((desc, next(desc_iter, 1)))
+
+        return ManifestData(rel, tuple(licenses), None, tuple(descriptions))
+
+    raw_lic = data.get("license")
+    lic_val = raw_lic.get("type") if isinstance(raw_lic, dict) else raw_lic
+
+    if isinstance(lic_val, str) and lic_val.strip():
+        licenses.append((lic_val.strip(), _find_key_line(lines, LICENSE_KEY_RE)))
+
+    raw_ver = data.get("version")
+    version = raw_ver.strip() if isinstance(raw_ver, str) and raw_ver.strip() else None
+    raw_desc = data.get("description")
+
+    if isinstance(raw_desc, str) and raw_desc.strip():
+        descriptions.append((raw_desc, _find_key_line(lines, DESC_KEY_RE)))
+
+    return ManifestData(rel, tuple(licenses), version, tuple(descriptions))
+
+
+def _parse_toml_manifest(rel: str, text: str, lines: list[str]) -> ManifestData | None:
+    """
+    Extract license, version, and description metadata from ``pyproject.toml`` or ``Cargo.toml``.
+
+    :param rel: repository-relative manifest path.
+    :param text: UTF-8 manifest text.
+    :param lines: physical lines split on ``"\\n"``.
+    :return: parsed manifest data, or None on invalid/oversized/deeply nested TOML or missing target table.
+    """
+    try:
+        data = tomllib.loads(text)
+    except ValueError:
+        return None
+    except RecursionError:
+        return None
+
+    table_name = "project" if rel == "pyproject.toml" else "package"
+    table = data.get(table_name)
+
+    if not isinstance(table, dict):
+        return None
+
+    after = next((i for i, ln in enumerate(lines, 1) if ln.strip().startswith(f"[{table_name}]")), 0)
+    licenses: list[tuple[str, int]] = []
+    descriptions: list[tuple[str, int]] = []
+    raw_lic = table.get("license")
+    lic_val = raw_lic.get("text") if isinstance(raw_lic, dict) else raw_lic
+
+    if isinstance(lic_val, str) and lic_val.strip():
+        licenses.append((lic_val.strip(), _find_key_line(lines, LICENSE_KEY_RE, after)))
+
+    raw_ver = table.get("version")
+    version = raw_ver.strip() if isinstance(raw_ver, str) and raw_ver.strip() else None
+    raw_desc = table.get("description")
+
+    if isinstance(raw_desc, str) and raw_desc.strip():
+        descriptions.append((raw_desc, _find_key_line(lines, DESC_KEY_RE, after)))
+
+    return ManifestData(rel, tuple(licenses), version, tuple(descriptions))
+
+
+def _load_manifests(ctx: ScanContext) -> list[ManifestData]:
+    """
+    Discover and parse tracked or in-scope package and plugin manifests.
+
+    :param ctx: immutable repository scan context.
+    :return: sorted list of parsed ``ManifestData`` entries.
+    """
+    manifests: list[ManifestData] = []
+
+    for rel in sorted(ctx.tracked_set | ctx.scope_set):
+        parts = Path(rel).parts
+        is_plugin = len(parts) == 4 and parts[0] == "plugins" and parts[2] == ".claude-plugin" and parts[3] == "plugin.json"
+
+        if rel not in ROOT_MANIFESTS and not is_plugin:
+            continue
+
+        text = _read_repo_text(ctx.repo, rel)
+
+        if text is None:
+            continue
+
+        lines = text.split("\n")
+        parsed = _parse_json_manifest(rel, text, lines) if rel.endswith(".json") else _parse_toml_manifest(rel, text, lines)
+
+        if parsed is not None:
+            manifests.append(parsed)
+
+    return manifests
+
+
+def _detect_license_spdx(text: str) -> LicenseBody:
+    """
+    Detect standard SPDX license bodies in the header/preamble of ``text``.
+
+    :param text: decoded root LICENSE file contents.
+    :return: ``LicenseBody`` with recognition status and matched SPDX IDs.
+    """
+    header = "\n".join([ln for ln in text.splitlines() if ln.strip()][:40])[:2500]
+    header_lower = header.lower()
+    ids: set[str] = set()
+    has_bsd_header = "redistribution and use in source and binary forms" in header_lower
+    has_bsd_third = "neither the name of" in header_lower or "endorse or promote products" in header_lower
+
+    if "MIT License" in header or "Permission is hereby granted, free of charge" in header:
+        ids.add("MIT")
+
+    if "Apache License" in header and ("Version 2.0" in header or "Version 1." not in header):
+        ids.add("Apache-2.0")
+
+    gpl_m = GPL_TITLE_RE.search(header)
+
+    if gpl_m:
+        ver_m = GPL_VERSION_RE.search(header)
+        gpl_ver = gpl_m.group(1) or (ver_m.group(1) if ver_m else None)
+
+        if gpl_ver == "3":
+            ids.add("GPL-3.0")
+        elif gpl_ver == "2":
+            ids.add("GPL-2.0")
+
+    if "BSD 3-Clause" in header or (has_bsd_header and has_bsd_third):
+        ids.add("BSD-3-Clause")
+
+    if "BSD 2-Clause" in header or (has_bsd_header and not has_bsd_third):
+        ids.add("BSD-2-Clause")
+
+    if "ISC License" in header or "Permission to use, copy, modify, and/or distribute this software" in header:
+        ids.add("ISC")
+
+    if "Mozilla Public License" in header:
+        ids.add("MPL-2.0")
+
+    if "Boost Software License" in header:
+        ids.add("BSL-1.0")
+
+    if "The Unlicense" in header or "This is free and unencumbered software released into the public domain" in header:
+        ids.add("Unlicense")
+
+    return LicenseBody(bool(ids) or (gpl_m is not None), frozenset(ids))
+
+
+def _spdx_matches(expr: str, found_norm: frozenset[str]) -> bool:
+    """
+    Evaluate whether SPDX expression ``expr`` agrees with lowercase license set ``found_norm``.
+
+    :param expr: SPDX license string from a manifest.
+    :param found_norm: lowercase SPDX identifiers present in ``LICENSE``.
+    :return: True when ``expr`` is syntactically valid, within ``MAX_SPDX_DEPTH``, and satisfied by ``found_norm``.
+    """
+    tokens = re.findall(r"\(|\)|[^\s()]+", expr)
+
+    if not tokens:
+        return False
+
+    pos = 0
+    def parse_or(depth: int) -> bool:
+        nonlocal pos
+
+        if depth > MAX_SPDX_DEPTH:
+            raise ValueError("spdx depth exceeded")
+
+        val = parse_and(depth)
+
+        while pos < len(tokens) and tokens[pos].upper() == "OR":
+            pos += 1
+            val = parse_and(depth) or val
+
+        return val
+
+    def parse_and(depth: int) -> bool:
+        nonlocal pos
+        val = parse_atom(depth)
+
+        while pos < len(tokens) and tokens[pos].upper() == "AND":
+            pos += 1
+            val = parse_atom(depth) and val
+
+        return val
+
+    def parse_atom(depth: int) -> bool:
+        nonlocal pos
+
+        if pos >= len(tokens):
+            raise ValueError("unexpected end of spdx expression")
+
+        if tokens[pos] == "(":
+            pos += 1
+            val = parse_or(depth + 1)
+
+            if pos >= len(tokens) or tokens[pos] != ")":
+                raise ValueError("unclosed spdx parenthesis")
+
+            pos += 1
+
+            return val
+
+        tok = tokens[pos]
+
+        if tok.upper() in SPDX_OPS:
+            raise ValueError("unexpected spdx operator")
+
+        pos += 1
+
+        if pos < len(tokens) and tokens[pos].upper() == "WITH":
+            if pos + 1 >= len(tokens) or tokens[pos + 1].upper() in SPDX_OPS:
+                raise ValueError("missing spdx exception")
+
+            pos += 2
+
+        return re.sub(r"(?i)-(?:only|or-later)$", "", tok).rstrip("+").lower() in found_norm
+
+    try:
+        return parse_or(0) and pos == len(tokens)
+    except ValueError:
+        return False
+
+
+def _check_license_and_manifests(
+    ctx: ScanContext,
+    manifests: list[ManifestData],
+    findings: list[Finding],
+) -> None:
+    """
+    Verify root LICENSE presence, SPDX body recognition, placeholders, and manifest agreement.
+
+    :param ctx: immutable repository scan context.
+    :param manifests: parsed package and plugin manifests.
+    :param findings: output list appended with ``DOC003`` findings.
+    """
+    license_candidates = ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING")
+    license_file = next((c for c in license_candidates if c in (ctx.tracked_set | ctx.scope_set)), None)
+    manifest_in_scope = any(mf.rel in ctx.scope_set for mf in manifests)
+
+    if ctx.scope != "full" and not (license_file and license_file in ctx.scope_set) and not manifest_in_scope:
+        return
+
+    if license_file is None:
+        findings.append(Finding("LICENSE", 1, "DOC003", "BLOCKER", "missing LICENSE file at repository root"))
+
+        return
+
+    ltext = _read_repo_text(ctx.repo, license_file)
+
+    if ltext is None:
+        return
+
+    detected = _detect_license_spdx(ltext)
+
+    if not detected.is_standard:
+        findings.append(Finding(license_file, 1, "DOC003", "CRITICAL", "LICENSE text does not match a standard SPDX body"))
+
+    if "<COPYRIGHT HOLDER>" in ltext:
+        findings.append(Finding(license_file, 1, "DOC003", "BLOCKER", "unfilled <COPYRIGHT HOLDER> placeholder in LICENSE"))
+
+    if not detected.spdx_ids:
+        return
+
+    found_norm = frozenset(i.lower() for i in detected.spdx_ids)
+
+    for mf in manifests:
+        for lic_expr, line_no in mf.licenses:
+            if not _spdx_matches(lic_expr, found_norm):
+                msg = f"manifest license '{lic_expr}' does not match {license_file} ({', '.join(sorted(detected.spdx_ids))})"
+                findings.append(Finding(mf.rel, line_no, "DOC003", "BLOCKER", msg))
+
+
+def _check_readme_status(readme_lines: list[str], manifests: list[ManifestData], findings: list[Finding]) -> None:
+    """
+    Check root ``README.md`` ``Status (<Month> <YYYY>):`` lines for staleness and version drift.
+
+    :param readme_lines: physical lines of root ``README.md``.
+    :param manifests: parsed package and plugin manifests.
+    :param findings: output list appended with ``DOC005`` findings.
+    """
+    i = 0
+    in_fence = False
+    today = datetime.date.today()
+
+    while i < len(readme_lines):
+        stripped = readme_lines[i].strip()
+
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            i += 1
+            continue
+
+        if in_fence:
+            i += 1
+            continue
+
+        m = STATUS_LINE_RE.match(readme_lines[i])
+
+        if not m:
+            i += 1
+            continue
+
+        status_line = i + 1
+        month_num = MONTH_MAP.get(m.group(1).lower())
+        year = int(m.group(2))
+
+        if month_num is not None and 1 <= year <= 9999:
+            _, last_day = calendar.monthrange(year, month_num)
+
+            if (today - datetime.date(year, month_num, last_day)).days > 90:
+                msg = f"README status date ({m.group(1)} {year}) is more than 90 days old"
+                findings.append(Finding("README.md", status_line, "DOC005", "MEDIUM", msg))
+
+        para_lines: list[str] = []
+
+        while i < len(readme_lines):
+            ps = readme_lines[i].strip()
+
+            if not ps or ps.startswith(("#", ">", "```", "~~~")):
+                break
+
+            para_lines.append(ps)
+            i += 1
+
+        vm = SEMVER_TOKEN_RE.search(" ".join(para_lines))
+
+        if not vm:
+            continue
+
+        status_ver = vm.group(1)
+
+        for mf in manifests:
+            if mf.version is not None and mf.version.lstrip("v") != status_ver:
+                msg = f"README status version v{status_ver} differs from {mf.rel} version {mf.version}"
+                findings.append(Finding("README.md", status_line, "DOC005", "HIGH", msg))
+
+
+def _flush_intro_paragraph(cur: list[str], paragraphs: set[str]) -> None:
+    """
+    Collapse buffered lines, strip symmetric emphasis markers, and add non-empty text.
+
+    :param cur: buffered physical lines cleared in place.
+    :param paragraphs: destination set receiving the normalized intro paragraph.
+    """
+    if not cur:
+        return
+
+    norm = re.sub(r"\s+", " ", " ".join(cur)).strip()
+    cur.clear()
+    left = 0
+    right = len(norm)
+
+    while left < right:
+        if norm[left].isspace():
+            left += 1
+            continue
+
+        if norm[right - 1].isspace():
+            right -= 1
+            continue
+
+        if right - left >= 4 and norm.startswith("**", left, right) and norm.endswith("**", left, right):
+            left += 2
+            right -= 2
+            continue
+
+        if right - left >= 2 and norm[left] == "*" and norm[right - 1] == "*":
+            left += 1
+            right -= 1
+            continue
+
+        break
+
+    if left < right:
+        paragraphs.add(norm[left:right])
+
+
+def _extract_readme_intro(readme_lines: list[str]) -> set[str]:
+    """
+    Return normalized intro prose paragraphs before the first ``## `` heading in ``README.md``.
+
+    :param readme_lines: physical lines of root ``README.md``.
+    :return: set of whitespace-collapsed paragraphs with surrounding emphasis markers stripped.
+    """
+    paragraphs: set[str] = set()
+    cur: list[str] = []
+    in_fence = False
+    in_comment = False
+
+    for line in readme_lines:
+        stripped = line.strip()
+
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            _flush_intro_paragraph(cur, paragraphs)
+            in_fence = not in_fence
+            continue
+
+        if in_fence or in_comment:
+            if in_comment and "-->" in line:
+                in_comment = False
+            continue
+
+        if "<!--" in line:
+            _flush_intro_paragraph(cur, paragraphs)
+            in_comment = "-->" not in line.split("<!--", 1)[1]
+            continue
+
+        if re.match(r"^##\s+", line):
+            break
+
+        no_img = HTML_EMPTY_ANCHOR_RE.sub("", HTML_IMG_TAG_RE.sub("", stripped))
+        non_badge = BADGE_IMAGE_RE.sub("", LINKED_BADGE_RE.sub("", no_img))
+
+        if not stripped or stripped.startswith(("#", ">")) or re.fullmatch(r"[-*_]{3,}", stripped) or not non_badge.strip():
+            _flush_intro_paragraph(cur, paragraphs)
+            continue
+
+        cur.append(stripped)
+
+    _flush_intro_paragraph(cur, paragraphs)
+
+    return paragraphs
+
+
+def _check_description_alignment(
+    readme_lines: list[str],
+    manifests: list[ManifestData],
+    findings: list[Finding],
+) -> None:
+    """
+    Verify each manifest description matches a normalized intro paragraph in root ``README.md``.
+
+    :param readme_lines: physical lines of root ``README.md``.
+    :param manifests: parsed package and plugin manifests.
+    :param findings: output list appended with ``DOC006`` findings.
+    """
+    intro_paragraphs = _extract_readme_intro(readme_lines)
+
+    for mf in manifests:
+        for desc, line_no in mf.descriptions:
+            norm_desc = re.sub(r"\s+", " ", desc).strip()
+
+            if norm_desc and norm_desc not in intro_paragraphs:
+                findings.append(
+                    Finding(mf.rel, line_no, "DOC006", "HIGH", "manifest description does not match root README.md intro paragraph"),
+                )
+
+
+def _check_root_readme_structure(text: str, lines: list[str], findings: list[Finding]) -> None:
+    """
+    Verify root ``README.md`` ToC requirement, ``## License`` position, and intro badge cap.
+
+    :param text: normalized LF-only text of root ``README.md``.
+    :param lines: physical lines of root ``README.md``.
+    :param findings: output list appended with ``DOC007`` findings.
+    """
+    in_fence = False
+    seen_h2 = False
+    h2_headings: list[tuple[str, int]] = []
+    badge_count = 0
+    first_badge_line = 0
+    toc_anchor_links = 0
+
+    for idx, line in enumerate(lines, 1):
+        stripped = line.strip()
+
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            continue
+
+        if in_fence:
+            continue
+
+        prose = INLINE_CODE_RE.sub("", line)
+        toc_line = INLINE_CODE_RE.sub("", CODE_LABEL_LINK_RE.sub(r"[\1](", line))
+        hm = MD_HEADING_RE.match(line)
+
+        if hm and len(hm.group(1)) == 2:
+            seen_h2 = True
+            h2_headings.append((re.sub(r"\s+", " ", hm.group(2).strip()).lower(), idx))
+
+        if not seen_h2:
+            badges = BADGE_IMAGE_RE.findall(prose)
+
+            if badges:
+                if not first_badge_line:
+                    first_badge_line = idx
+
+                badge_count += len(badges)
+
+        if TOC_PREFIX_RE.match(line) and ANCHOR_LINK_RE.search(toc_line):
+            toc_anchor_links += 1
+
+    if len(text.splitlines()) >= 100 and not any(h in {"contents", "table of contents"} for h, _ in h2_headings) and toc_anchor_links < 3:
+        findings.append(Finding("README.md", 1, "DOC007", "MEDIUM", "README.md has >= 100 lines without a table of contents"))
+
+    for pos, (heading, h_line) in enumerate(h2_headings):
+        if heading == "license" and pos != len(h2_headings) - 1:
+            findings.append(Finding("README.md", h_line, "DOC007", "MEDIUM", "## License heading must be the last ## heading"))
+
+    if badge_count > 7:
+        msg = f"README.md has {badge_count} badges before first ## heading (max 7)"
+        findings.append(Finding("README.md", first_badge_line or 1, "DOC007", "MEDIUM", msg))
+
+
+def _check_absent_lang_configs(ctx: ScanContext, findings: list[Finding]) -> None:
+    """
+    Report JS/TS, Prettier, and Python linter configs when target language files are absent.
+
+    :param ctx: immutable repository scan context.
+    :param findings: output list appended with ``AI009`` findings.
+    """
+    js_cfg_prefixes = (".eslintrc", "eslint.config.", ".prettierrc")
+    non_cfg_tracked = [p for p in ctx.all_tracked if not Path(p).name.startswith(js_cfg_prefixes)]
+    has_js = any(Path(p).suffix.lower() in JS_TS_EXTS for p in non_cfg_tracked)
+    has_prettier_targets = any(Path(p).suffix.lower() in PRETTIER_EXTS for p in non_cfg_tracked)
+    has_py = any(p.endswith(".py") for p in ctx.all_tracked)
+
+    for p in ctx.all_tracked:
+        name = Path(p).name
+
+        if not has_js and name.startswith((".eslintrc", "eslint.config.")):
+            findings.append(Finding(p, 1, "AI009", "HIGH", "JS/TS tool config with no JS/TS files in repo"))
+        elif not has_prettier_targets and name.startswith(".prettierrc"):
+            findings.append(Finding(p, 1, "AI009", "HIGH", "Prettier config with no supported files in repo"))
+
+    if not has_py and "pyproject.toml" in ctx.tracked_set:
+        pyproj = _read_repo_text(ctx.repo, "pyproject.toml")
+
+        if pyproj is not None and re.search(r"^\[tool\.(?:ruff|black|mypy|pytest)\b", pyproj, re.MULTILINE):
+            findings.append(Finding("pyproject.toml", 1, "AI009", "HIGH", "Python tool config with no .py files in repo"))
+
+
+def _check_repo_level(ctx: ScanContext, findings: list[Finding]) -> None:
+    """
+    Run repo-level checks: transcripts, artifacts, absent-language configs, LICENSE, manifests, and README.
+
+    :param ctx: immutable repository scan context.
+    :param findings: output list appended with findings.
+    """
+    for rel in ctx.in_scope:
+        if any(pat.search(rel) for pat in TRANSCRIPT_PATTERNS):
+            findings.append(Finding(rel, 1, "AI005", "CRITICAL", "committed coding-agent transcript"))
+
+        if any(pat.search(rel) for pat in ARTIFACT_PATTERNS):
+            findings.append(Finding(rel, 1, "AI006", "HIGH", "committed build or cache artifact"))
+
+    if ctx.scope == "full":
+        _check_absent_lang_configs(ctx, findings)
+
+    manifests = _load_manifests(ctx)
+    _check_license_and_manifests(ctx, manifests, findings)
+    readme_rel = "README.md"
+
+    if readme_rel not in (ctx.tracked_set | ctx.scope_set):
+        return
+
+    manifest_rels = {mf.rel for mf in manifests}
+    ver_manifest_in_scope = any(mf.rel in ctx.scope_set and mf.rel != ".claude-plugin/marketplace.json" for mf in manifests)
+    workflows = [p for p in ctx.all_tracked if p.startswith(".github/workflows/") and p.endswith((".yml", ".yaml"))]
+    wf_in_scope = any(w in ctx.scope_set for w in workflows)
+
+    if ctx.scope != "full" and readme_rel not in ctx.scope_set and not (manifest_rels & ctx.scope_set) and not wf_in_scope:
+        return
+
+    readme_text = _read_repo_text(ctx.repo, readme_rel)
+
+    if readme_text is None:
+        return
+
+    readme_lines = readme_text.split("\n")
+
+    if ctx.scope == "full" or readme_rel in ctx.scope_set or ver_manifest_in_scope:
+        _check_readme_status(readme_lines, manifests, findings)
+
+    if ctx.scope == "full" or readme_rel in ctx.scope_set or bool(manifest_rels & ctx.scope_set):
+        _check_description_alignment(readme_lines, manifests, findings)
+
+    if ctx.scope == "full" or readme_rel in ctx.scope_set:
+        _check_root_readme_structure(readme_text, readme_lines, findings)
+
+    if workflows and (ctx.scope == "full" or readme_rel in ctx.scope_set or wf_in_scope):
+        for wf in workflows:
+            wf_text = _read_repo_text(ctx.repo, wf)
+
+            if wf_text is not None and "main" in wf_text:
+                if not BADGE_RE.search(readme_text):
+                    findings.append(Finding("README.md", 1, "DOC004", "MEDIUM", "GitHub workflow runs on main but README.md has no CI status badge"))
+
+                break
+
+
 def _check_duplicate_tests(rel: str, tree: ast.Module, findings: list[Finding]) -> None:
     """
     Report duplicate top-level ``test_*`` definitions in a Python test module (``CH006``).
@@ -274,31 +1013,14 @@ def _check_duplicate_tests(rel: str, tree: ast.Module, findings: list[Finding]) 
             seen[node.name] = node.lineno
 
 
-def _check_python_ast_and_ratio(rel: str, text: str, lines: list[str], findings: list[Finding]) -> None:
+def _python_doc_prose_lines(tree: ast.Module, lines: list[str]) -> set[int]:
     """
-    Check Python comment/docstring prose ratio (``CH001``) and duplicate test defs (``CH006``).
+    Return 1-based line numbers of Python docstring prose excluding Sphinx fields and doctests.
 
-    :param rel: repository-relative file path.
-    :param text: normalized LF-only source text.
-    :param lines: physical lines split on ``"\\n"``.
-    :param findings: output list appended with findings.
+    :param tree: parsed module AST.
+    :param lines: physical source lines.
+    :return: set of 1-based docstring prose line numbers.
     """
-    try:
-        tree = ast.parse(text)
-        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
-    except SyntaxError:
-        return
-    except tokenize.TokenError:
-        return
-
-    if _is_test_path(rel):
-        _check_duplicate_tests(rel, tree, findings)
-
-    non_blank = {i for i, line in enumerate(lines, 1) if line.strip()}
-
-    if len(non_blank) < MIN_RATIO_LINES:
-        return
-
     doc_prose: set[int] = set()
 
     for node in ast.walk(tree):
@@ -343,6 +1065,39 @@ def _check_python_ast_and_ratio(rel: str, text: str, lines: list[str], findings:
             in_sphinx = False
             doc_prose.add(ln)
 
+    return doc_prose
+
+
+def _check_python_ast_and_ratio(rel: str, text: str, lines: list[str], findings: list[Finding]) -> None:
+    """
+    Check Python comment/docstring prose ratio (``CH001``) and duplicate test defs (``CH006``).
+
+    :param rel: repository-relative file path.
+    :param text: normalized LF-only source text.
+    :param lines: physical lines split on ``"\\n"``.
+    :param findings: output list appended with findings.
+    """
+    try:
+        tree = ast.parse(text)
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except tokenize.TokenError:
+        return
+    except SyntaxError:
+        return
+    except RecursionError:
+        return
+    except MemoryError:
+        return
+
+    if _is_test_path(rel):
+        _check_duplicate_tests(rel, tree, findings)
+
+    non_blank = {i for i, line in enumerate(lines, 1) if line.strip()}
+
+    if len(non_blank) < MIN_RATIO_LINES:
+        return
+
+    doc_prose = _python_doc_prose_lines(tree, lines)
     comment_lines: set[int] = set()
     code_lines: set[int] = set()
     skip_types = {tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER, tokenize.ENCODING}
@@ -405,9 +1160,109 @@ def _check_c_style_comment_ratio(rel: str, lines: list[str], findings: list[Find
         findings.append(Finding(rel, 1, "CH001", "HIGH", msg))
 
 
+def _check_duplicate_python_helpers(ctx: ScanContext, findings: list[Finding]) -> None:
+    """
+    Detect identical non-test top-level helper bodies across tracked Python test files (``CH008``).
+
+    :param ctx: immutable repository scan context.
+    :param findings: output list appended with ``CH008`` findings.
+    """
+    py_tests = sorted(
+        p for p in (ctx.tracked_set | ctx.scope_set) if p.endswith(".py") and _is_test_path(p) and Path(p).name != "conftest.py"
+    )
+
+    if ctx.scope != "full" and not any(p in ctx.scope_set for p in py_tests):
+        return
+
+    by_hash: dict[str, list[HelperDef]] = {}
+
+    for rel in py_tests:
+        text = _read_repo_text(ctx.repo, rel)
+
+        if text is None:
+            continue
+
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        except RecursionError:
+            continue
+        except MemoryError:
+            continue
+
+        for node in tree.body:
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or node.name.startswith("test_"):
+                continue
+
+            body = node.body
+            has_doc = body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str)
+            stmts = body[1:] if has_doc else body
+
+            if len(stmts) < 4 or ((node.end_lineno or node.lineno) - node.lineno + 1) < 8:
+                continue
+
+            try:
+                payload = (
+                    f"{type(node).__name__}\0"
+                    + ast.dump(node.args, include_attributes=False)
+                    + "\0"
+                    + "\0".join(ast.dump(s, include_attributes=False) for s in stmts)
+                )
+            except RecursionError:
+                continue
+            except ValueError:
+                continue
+
+            digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+            by_hash.setdefault(digest, []).append(HelperDef(rel, node.lineno, node.name))
+
+    for occurrences in by_hash.values():
+        distinct = {occ.rel for occ in occurrences}
+
+        if len(distinct) < 2 or not any(occ.rel in ctx.scope_set for occ in occurrences):
+            continue
+
+        for occ in occurrences:
+            if occ.rel in ctx.scope_set:
+                others = ", ".join(sorted(f for f in distinct if f != occ.rel))
+                findings.append(Finding(occ.rel, occ.line, "CH008", "HIGH", f"duplicate Python test helper '{occ.name}' also in {others}"))
+
+
+def _check_md_link(repo: Path, rel: str, idx: int, target: str, findings: list[Finding]) -> None:
+    """
+    Verify one relative Markdown link target stays inside ``repo`` and exists on disk.
+
+    :param repo: resolved repository root directory.
+    :param rel: repository-relative Markdown path.
+    :param idx: 1-based line number containing the link.
+    :param target: raw link target string.
+    :param findings: output list appended with any ``DOC002`` finding.
+    """
+    if target.startswith(("#", "http://", "https://", "mailto:", "file://", "customization://")):
+        return
+
+    target_path = target.split("#", 1)[0].split("?", 1)[0]
+
+    if not target_path or target_path.startswith("<"):
+        return
+
+    candidate = (repo / target_path.lstrip("/")) if target_path.startswith("/") else ((repo / rel).parent / target_path)
+
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        findings.append(Finding(rel, idx, "DOC002", "HIGH", f"broken relative link '{target}'"))
+
+        return
+
+    if not resolved.is_relative_to(repo) or not resolved.exists():
+        findings.append(Finding(rel, idx, "DOC002", "HIGH", f"broken relative link '{target}'"))
+
+
 def _check_markdown(repo: Path, rel: str, lines: list[str], findings: list[Finding]) -> None:
     """
-    Check Markdown files for duplicate headings, broken relative links, rustdoc syntax and README placeholders.
+    Check Markdown files for duplicate headings, broken links, rustdoc syntax, placeholders, and em-dash density.
 
     :param repo: resolved repository root directory.
     :param rel: repository-relative Markdown path.
@@ -416,7 +1271,11 @@ def _check_markdown(repo: Path, rel: str, lines: list[str], findings: list[Findi
     """
     in_fence = False
     seen_headings: dict[str, int] = {}
-    is_readme = Path(rel).name.lower() == "readme.md"
+    p = Path(rel)
+    is_readme = p.name.lower() == "readme.md"
+    check_em_dash = not _is_test_path(rel) and (is_readme or not {"docs", "doc"}.isdisjoint(p.parts[:-1]))
+    dashes = 0
+    words = 0
 
     for idx, line in enumerate(lines, 1):
         stripped = line.strip()
@@ -429,6 +1288,10 @@ def _check_markdown(repo: Path, rel: str, lines: list[str], findings: list[Findi
             continue
 
         prose_line = INLINE_CODE_RE.sub("", line)
+
+        if check_em_dash:
+            dashes += prose_line.count("—")
+            words += len(prose_line.split())
 
         if RUSTDOC_LINK_RE.search(prose_line):
             findings.append(Finding(rel, idx, "CH004", "MEDIUM", "rustdoc intra-doc link syntax in Markdown; write plain name"))
@@ -451,29 +1314,15 @@ def _check_markdown(repo: Path, rel: str, lines: list[str], findings: list[Findi
                 seen_headings[heading] = idx
 
         for link_match in MD_LINK_RE.finditer(prose_line):
-            target = link_match.group(1)
+            _check_md_link(repo, rel, idx, link_match.group(1), findings)
 
-            if target.startswith(("#", "http://", "https://", "mailto:", "file://", "customization://")):
-                continue
+    if check_em_dash and words >= 100:
+        density = (dashes * 100.0) / words
 
-            target_path = target.split("#", 1)[0].split("?", 1)[0]
-
-            if not target_path or target_path.startswith("<"):
-                continue
-
-            if target_path.startswith("/"):
-                candidate = repo / target_path.lstrip("/")
-            else:
-                candidate = (repo / rel).parent / target_path
-
-            try:
-                resolved = candidate.resolve()
-            except OSError:
-                findings.append(Finding(rel, idx, "DOC002", "HIGH", f"broken relative link '{target}'"))
-                continue
-
-            if not resolved.is_relative_to(repo) or not resolved.exists():
-                findings.append(Finding(rel, idx, "DOC002", "HIGH", f"broken relative link '{target}'"))
+        if density > 1.5:
+            findings.append(Finding(rel, 1, "AI011", "HIGH", f"em-dash density {density:.2f}/100 words ({dashes} in {words} words; max 1.5)"))
+        elif density > 0.8:
+            findings.append(Finding(rel, 1, "AI011", "INFO", f"em-dash density {density:.2f}/100 words ({dashes} in {words} words; target <= 0.8)"))
 
 
 def _has_documented_absence(line: str) -> bool:
@@ -552,7 +1401,13 @@ def _check_source_file(rel: str, text: str, lines: list[str], findings: list[Fin
             findings.append(Finding(rel, idx, "CH002", "HIGH", f"documented absence: {stripped[:80]}"))
 
         if not is_test and is_comment and PERSUASION_RE.search(line):
-            findings.append(Finding(rel, idx, "CH003", "INFO", f"persuasion adverb in comment: {stripped[:80]}"))
+            findings.append(Finding(rel, idx, "CH003", "INFO", f"persuasion or defense phrase in comment: {stripped[:80]}"))
+
+        if not is_test and is_comment and TEST_EVIDENCE_RE.search(line):
+            findings.append(Finding(rel, idx, "CH007", "HIGH", f"test-evidence claim in comment: {stripped[:80]}"))
+
+        if is_comment and ORDINAL_SIBLING_RE.search(line):
+            findings.append(Finding(rel, idx, "CH007", "MEDIUM", f"ordinal sibling reference in comment: {stripped[:80]}"))
 
         if ext == ".py" and RUSTDOC_LINK_RE.search(line):
             findings.append(Finding(rel, idx, "CH004", "MEDIUM", "rustdoc intra-doc link syntax in Python source"))
@@ -564,100 +1419,140 @@ def _check_source_file(rel: str, text: str, lines: list[str], findings: list[Fin
                 findings.append(Finding(rel, idx, "CH005", "INFO", "ponytail marker missing ', <upgrade trigger>'"))
 
 
-def _check_repo_level(
-    repo: Path,
-    all_tracked: list[str],
-    in_scope: list[str],
-    scope: str,
+def _load_denylist(repo: Path) -> DenyIndex | None:
+    """
+    Load optional repo-local denylist terms and compile an Aho-Corasick index.
+
+    :param repo: resolved repository root directory.
+    :return: compiled ``DenyIndex``, or None when absent or empty.
+    """
+    text = _read_repo_text(repo, DENYLIST_REL)
+
+    if text is None:
+        return None
+
+    rules: list[DenyRule] = []
+    seen: set[str] = set()
+    nexts: list[dict[str, int]] = [{}]
+    term_id: list[int] = [-1]
+    depth: list[int] = [0]
+    sample: list[str] = [""]
+
+    for line in text.splitlines():
+        term = line.strip()
+        lower = term.lower()
+
+        if not term or term.startswith("#") or lower in seen:
+            continue
+
+        seen.add(lower)
+        word_bounded = not ("/" in term or any(c.isspace() for c in term))
+        rid = len(rules)
+        rules.append(DenyRule(term, len(lower), word_bounded))
+        state = 0
+
+        for pos, ch in enumerate(lower, 1):
+            if ch not in nexts[state]:
+                nexts[state][ch] = len(nexts)
+                nexts.append({})
+                term_id.append(-1)
+                depth.append(pos)
+                sample.append(lower)
+
+            state = nexts[state][ch]
+
+        term_id[state] = rid
+
+    if not rules:
+        return None
+
+    size = len(nexts)
+    fail = [0] * size
+    unbounded_link = [0] * size
+    bounded_link = [0] * size
+    queue: deque[int] = deque(nexts[0].values())
+
+    while queue:
+        r = queue.popleft()
+
+        for ch, u in nexts[r].items():
+            f = fail[r]
+
+            while f and ch not in nexts[f]:
+                f = fail[f]
+
+            fu = nexts[f].get(ch, 0)
+            fail[u] = fu
+            ftid = term_id[fu]
+            is_unb = ftid != -1 and not rules[ftid].word_bounded
+            unbounded_link[u] = fu if is_unb else unbounded_link[fu]
+            is_bnd = ftid != -1 and rules[ftid].word_bounded and WORD_CHAR_RE.match(sample[u][depth[u] - depth[fu] - 1]) is None
+            bounded_link[u] = fu if is_bnd else bounded_link[fu]
+            queue.append(u)
+
+    return DenyIndex(tuple(rules), tuple(nexts), tuple(fail), tuple(term_id), tuple(unbounded_link), tuple(bounded_link))
+
+
+def _scan_denylist(
+    rel: str,
+    lines: list[str],
+    deny_index: DenyIndex,
     findings: list[Finding],
 ) -> None:
     """
-    Check repo-level signals: transcripts, build artifacts, absent-language configs, LICENSE and CI badge.
+    Scan one tracked file in a single pass with ``deny_index`` for ``AI010`` hits.
 
-    :param repo: resolved repository root directory.
-    :param all_tracked: all tracked paths in ``repo``.
-    :param in_scope: tracked paths selected by ``scope``.
-    :param scope: scan scope (``"diff"`` or ``"full"``).
-    :param findings: output list appended with findings.
+    :param rel: repository-relative file path.
+    :param lines: physical lines split on ``"\\n"``.
+    :param deny_index: compiled Aho-Corasick denylist index.
+    :param findings: output list appended with ``AI010`` findings.
     """
-    tracked_set = set(all_tracked)
-    scope_set = set(in_scope)
+    rules = deny_index.rules
+    nexts = deny_index.nexts
+    fail = deny_index.fail
+    term_id = deny_index.term_id
+    unbounded_link = deny_index.unbounded_link
+    bounded_link = deny_index.bounded_link
 
-    for rel in in_scope:
-        for pat in TRANSCRIPT_PATTERNS:
-            if pat.search(rel):
-                findings.append(Finding(rel, 1, "AI005", "CRITICAL", "committed coding-agent transcript"))
-                break
+    for idx, line in enumerate(lines, 1):
+        s = 0
+        confirmed: set[int] = set()
+        seen_unbounded: set[int] = set()
+        seen_bounded: set[int] = set()
+        lower = line.lower()
+        n = len(lower)
 
-        for pat in ARTIFACT_PATTERNS:
-            if pat.search(rel):
-                findings.append(Finding(rel, 1, "AI006", "HIGH", "committed build or cache artifact"))
-                break
+        for col, ch in enumerate(lower):
+            while s and ch not in nexts[s]:
+                s = fail[s]
 
-    if scope == "full":
-        js_cfg_prefixes = (".eslintrc", "eslint.config.", ".prettierrc")
-        non_cfg_tracked = [p for p in all_tracked if not Path(p).name.startswith(js_cfg_prefixes)]
-        has_js = any(Path(p).suffix.lower() in JS_TS_EXTS for p in non_cfg_tracked)
-        has_prettier_targets = any(Path(p).suffix.lower() in PRETTIER_EXTS for p in non_cfg_tracked)
-        has_py = any(p.endswith(".py") for p in all_tracked)
+            s = nexts[s].get(ch, 0)
+            tid = term_id[s]
+            u = s if (tid != -1 and not rules[tid].word_bounded) else unbounded_link[s]
 
-        for p in all_tracked:
-            name = Path(p).name
+            while u and u not in seen_unbounded:
+                seen_unbounded.add(u)
+                confirmed.add(term_id[u])
+                u = unbounded_link[u]
 
-            if not has_js and name.startswith((".eslintrc", "eslint.config.")):
-                findings.append(Finding(p, 1, "AI009", "HIGH", "JS/TS tool config with no JS/TS files in repo"))
-            elif not has_prettier_targets and name.startswith(".prettierrc"):
-                findings.append(Finding(p, 1, "AI009", "HIGH", "Prettier config with no supported files in repo"))
+            if col + 1 < n and WORD_CHAR_RE.match(lower[col + 1]) is not None:
+                continue
 
-        if not has_py and "pyproject.toml" in tracked_set:
-            pyproj_raw = _read_repo_bytes(repo, "pyproject.toml")
+            if tid != -1 and rules[tid].word_bounded and tid not in confirmed:
+                tlen = rules[tid].lower_len
 
-            if pyproj_raw is not None:
-                pyproj = pyproj_raw.decode("utf-8", errors="ignore")
+                if col + 1 == tlen or WORD_CHAR_RE.match(lower[col - tlen]) is None:
+                    confirmed.add(tid)
 
-                if re.search(r"^\[tool\.(?:ruff|black|mypy|pytest)\b", pyproj, re.MULTILINE):
-                    findings.append(Finding("pyproject.toml", 1, "AI009", "HIGH", "Python tool config with no .py files in repo"))
+            b = bounded_link[s]
 
-    license_candidates = ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING")
-    license_file = next((c for c in license_candidates if c in tracked_set), None)
+            while b and b not in seen_bounded:
+                seen_bounded.add(b)
+                confirmed.add(term_id[b])
+                b = bounded_link[b]
 
-    if scope == "full" or (license_file and license_file in scope_set):
-        if license_file is None:
-            findings.append(Finding("LICENSE", 1, "DOC003", "BLOCKER", "missing LICENSE file at repository root"))
-        else:
-            lraw = _read_repo_bytes(repo, license_file)
-
-            if lraw is not None:
-                ltext = lraw.decode("utf-8", errors="ignore")
-
-                if not any(body in ltext for body in LICENSE_BODIES):
-                    msg = "LICENSE text does not match a standard SPDX body"
-                    findings.append(Finding(license_file, 1, "DOC003", "CRITICAL", msg))
-
-                if "<COPYRIGHT HOLDER>" in ltext:
-                    msg = "unfilled <COPYRIGHT HOLDER> placeholder in LICENSE"
-                    findings.append(Finding(license_file, 1, "DOC003", "BLOCKER", msg))
-
-    workflows = [p for p in all_tracked if p.startswith(".github/workflows/") and p.endswith((".yml", ".yaml"))]
-    check_badge = scope == "full" or "README.md" in scope_set or any(w in scope_set for w in workflows)
-
-    if "README.md" in tracked_set and workflows and check_badge:
-        readme_raw = _read_repo_bytes(repo, "README.md")
-
-        if readme_raw is not None:
-            readme = readme_raw.decode("utf-8", errors="ignore")
-            has_main_wf = False
-
-            for wf in workflows:
-                wf_raw = _read_repo_bytes(repo, wf)
-
-                if wf_raw is not None and "main" in wf_raw.decode("utf-8", errors="ignore"):
-                    has_main_wf = True
-                    break
-
-            if has_main_wf and not BADGE_RE.search(readme):
-                msg = "GitHub workflow runs on main but README.md has no CI status badge"
-                findings.append(Finding("README.md", 1, "DOC004", "MEDIUM", msg))
+        for rid in sorted(confirmed):
+            findings.append(Finding(rel, idx, "AI010", "CRITICAL", f"public-surface denylist term '{rules[rid].term}' matched"))
 
 
 def scan(repo: Path, scope: str, base: str | None) -> list[Finding]:
@@ -670,17 +1565,23 @@ def scan(repo: Path, scope: str, base: str | None) -> list[Finding]:
     :return: findings sorted by ``(path, line, rule, message)``.
     """
     all_tracked, in_scope = _list_files(repo, scope, base)
+    ctx = ScanContext(repo, all_tracked, in_scope, frozenset(all_tracked), frozenset(in_scope), scope)
     findings: list[Finding] = []
-    _check_repo_level(repo, all_tracked, in_scope, scope, findings)
+    _check_repo_level(ctx, findings)
+    _check_duplicate_python_helpers(ctx, findings)
+    denylist = _load_denylist(repo)
 
     for rel in in_scope:
-        raw = _read_repo_bytes(repo, rel)
+        text = _read_repo_text(repo, rel)
 
-        if raw is None or b"\x00" in raw[:8192]:
+        if text is None:
             continue
 
-        text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
         lines = text.split("\n")
+
+        if denylist is not None and rel != DENYLIST_REL and rel in ctx.tracked_set:
+            _scan_denylist(rel, lines, denylist, findings)
+
         ext = Path(rel).suffix.lower()
 
         if ext == ".md":
@@ -718,7 +1619,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", default=".", help="Repository path (default: current directory).")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit findings as a JSON array.")
     args = parser.parse_args(argv)
-
     repo = Path(args.repo).resolve()
 
     if not repo.is_dir():
