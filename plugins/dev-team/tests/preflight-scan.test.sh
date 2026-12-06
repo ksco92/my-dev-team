@@ -457,6 +457,8 @@ cat >"$ext_repo/.claude/public-surface-deny.txt" <<'DENY'
 # Internal terms
 SecretProj
 internal/codename
+org/secret
+secret
 DENY
 cat >"$ext_repo/src/mod.py" <<'PY'
 """Module."""
@@ -464,6 +466,7 @@ cat >"$ext_repo/src/mod.py" <<'PY'
 SECRETPROJ_OK = "secretproj_suffix"
 HIT_ONE = "uses SecretProj token"
 HIT_TWO = "path internal/codename here"
+HIT_THREE = "org/secretx org/secret "
 
 # This implementation is genuinely faithful and not a gap.
 # Behaviour was confirmed empirically against live fixtures.
@@ -543,8 +546,10 @@ git_clean "$ext_repo" add -A
 git_clean "$ext_repo" commit -q -m "extended checks"
 
 ext_out="$("$SCAN" --scope=diff --base main --repo "$ext_repo" 2>&1)"
-check "AI010 hits identifier boundary and slash substring, skips boundary-safe identifier" \
-  "$(grep -c '\[AI010\] (CRITICAL)' <<<"$ext_out")" "2"
+check "AI010 hits identifier boundary, slash substring, and overlapping terms" \
+  "$(grep -c '\[AI010\] (CRITICAL)' <<<"$ext_out")" "4"
+check "AI010 overlapping org/secret and secret both fire on same line" \
+  "$(grep -cE "denylist term '(org/)?secret'" <<<"$ext_out")" "2"
 check "AI010 skips self file" "$(grep -c 'public-surface-deny\.txt:' <<<"$ext_out")" "0"
 check "AI011 flags >1.5/100w as HIGH on docs/high_dash.md" \
   "$(grep -c 'docs/high_dash\.md:1: \[AI011\] (HIGH)' <<<"$ext_out")" "1"
@@ -693,6 +698,9 @@ pathlib.Path("'"$nest_repo"'/tests/test_nest.py").write_text(
     "\"\"\"Deep AST.\"\"\"\n\n\ndef make_deep(x):\n    a = 1\n    b = 2\n    c = 3\n    d = 4\n    e = 5\n    f = 6\n    return "
     + " + ".join(["x"] * 1500)
     + "\n\n\ndef test_dup() -> None:\n    assert True\n\n\ndef test_dup() -> None:\n    assert True\n"
+)
+pathlib.Path("'"$nest_repo"'/tests/test_hex.py").write_text(
+    "def make_big_hex():\n    a = 1\n    b = 2\n    c = 3\n    d = 4\n    e = 5\n    f = 6\n    return 0x" + "f" * 5000 + "\n"
 )
 '
 git_clean "$nest_repo" add -A

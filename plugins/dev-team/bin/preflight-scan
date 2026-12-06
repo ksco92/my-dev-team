@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import bisect
 import calendar
 import datetime
 import hashlib
@@ -23,6 +22,7 @@ import subprocess
 import sys
 import tokenize
 import tomllib
+from collections import deque
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -150,7 +150,7 @@ ARTIFACT_PATTERNS = (
 )
 MD_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 MD_LINK_RE = re.compile(r"(?<!!)\[[^\[\]]+\]\(([^)\s]+)\)")
-WORD_RE = re.compile(r"\w+")
+WORD_CHAR_RE = re.compile(r"\w")
 
 
 @dataclass(frozen=True)
@@ -208,9 +208,20 @@ class DenyRule:
     """Compiled repo-local public-surface denylist term."""
 
     term: str
-    lower: str
-    anchor: str
-    pattern: re.Pattern[str]
+    lower_len: int
+    word_bounded: bool
+
+
+@dataclass(frozen=True)
+class DenyIndex:
+    """Compiled Aho-Corasick automaton for repo-local denylist terms."""
+
+    rules: tuple[DenyRule, ...]
+    nexts: tuple[dict[str, int], ...]
+    fail: tuple[int, ...]
+    term_id: tuple[int, ...]
+    dict_link: tuple[int, ...]
+    has_unbounded: bool
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -361,7 +372,9 @@ def _parse_json_manifest(rel: str, text: str, lines: list[str]) -> ManifestData 
     """
     try:
         data = json.loads(text)
-    except (ValueError, RecursionError):
+    except ValueError:
+        return None
+    except RecursionError:
         return None
 
     if not isinstance(data, dict):
@@ -416,7 +429,9 @@ def _parse_toml_manifest(rel: str, text: str, lines: list[str]) -> ManifestData 
     """
     try:
         data = tomllib.loads(text)
-    except (ValueError, RecursionError):
+    except ValueError:
+        return None
+    except RecursionError:
         return None
 
     table_name = "project" if rel == "pyproject.toml" else "package"
@@ -1067,7 +1082,11 @@ def _check_python_ast_and_ratio(rel: str, text: str, lines: list[str], findings:
         tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
     except tokenize.TokenError:
         return
-    except (SyntaxError, RecursionError, MemoryError):
+    except SyntaxError:
+        return
+    except RecursionError:
+        return
+    except MemoryError:
         return
 
     if _is_test_path(rel):
@@ -1165,7 +1184,11 @@ def _check_duplicate_python_helpers(ctx: ScanContext, findings: list[Finding]) -
 
         try:
             tree = ast.parse(text)
-        except (SyntaxError, RecursionError, MemoryError):
+        except SyntaxError:
+            continue
+        except RecursionError:
+            continue
+        except MemoryError:
             continue
 
         for node in tree.body:
@@ -1187,6 +1210,8 @@ def _check_duplicate_python_helpers(ctx: ScanContext, findings: list[Finding]) -
                     + "\0".join(ast.dump(s, include_attributes=False) for s in stmts)
                 )
             except RecursionError:
+                continue
+            except ValueError:
                 continue
 
             digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -1394,20 +1419,22 @@ def _check_source_file(rel: str, text: str, lines: list[str], findings: list[Fin
                 findings.append(Finding(rel, idx, "CH005", "INFO", "ponytail marker missing ', <upgrade trigger>'"))
 
 
-def _load_denylist(repo: Path) -> list[DenyRule]:
+def _load_denylist(repo: Path) -> DenyIndex | None:
     """
-    Load optional repo-local public-surface denylist patterns from ``.claude/public-surface-deny.txt``.
+    Load optional repo-local denylist terms and compile an Aho-Corasick index.
 
     :param repo: resolved repository root directory.
-    :return: list of ``DenyRule`` entries, empty when the file is absent.
+    :return: compiled ``DenyIndex``, or None when absent or empty.
     """
     text = _read_repo_text(repo, DENYLIST_REL)
 
     if text is None:
-        return []
+        return None
 
     rules: list[DenyRule] = []
     seen: set[str] = set()
+    nexts: list[dict[str, int]] = [{}]
+    term_id: list[int] = [-1]
 
     for line in text.splitlines():
         term = line.strip()
@@ -1417,71 +1444,105 @@ def _load_denylist(repo: Path) -> list[DenyRule]:
             continue
 
         seen.add(lower)
+        word_bounded = not ("/" in term or any(c.isspace() for c in term))
+        rid = len(rules)
+        rules.append(DenyRule(term, len(lower), word_bounded))
+        state = 0
 
-        if "/" in term or any(c.isspace() for c in term):
-            anchor = ""
-            pat = re.compile(re.escape(term), re.IGNORECASE)
-        else:
-            anchor = max(WORD_RE.findall(lower), key=len, default="")
-            pat = re.compile(rf"(?<!\w){re.escape(term)}(?!\w)", re.IGNORECASE)
+        for ch in lower:
+            if ch not in nexts[state]:
+                nexts[state][ch] = len(nexts)
+                nexts.append({})
+                term_id.append(-1)
 
-        rules.append(DenyRule(term, lower, anchor, pat))
+            state = nexts[state][ch]
 
-    return rules
+        term_id[state] = rid
+
+    if not rules:
+        return None
+
+    fail = [0] * len(nexts)
+    dict_link = [0] * len(nexts)
+    queue: deque[int] = deque(nexts[0].values())
+
+    while queue:
+        r = queue.popleft()
+
+        for ch, u in nexts[r].items():
+            f = fail[r]
+
+            while f and ch not in nexts[f]:
+                f = fail[f]
+
+            fail[u] = nexts[f].get(ch, 0)
+            dict_link[u] = fail[u] if term_id[fail[u]] != -1 else dict_link[fail[u]]
+            queue.append(u)
+
+    has_unbounded = any(not rule.word_bounded for rule in rules)
+
+    return DenyIndex(tuple(rules), tuple(nexts), tuple(fail), tuple(term_id), tuple(dict_link), has_unbounded)
 
 
 def _scan_denylist(
     rel: str,
-    text: str,
     lines: list[str],
-    denylist: list[DenyRule],
+    deny_index: DenyIndex,
     findings: list[Finding],
 ) -> None:
     """
-    Scan one tracked file for repo-local public-surface denylist matches via offset jumps.
+    Scan one tracked file in a single pass with ``deny_index`` for ``AI010`` hits.
 
     :param rel: repository-relative file path.
-    :param text: normalized LF-only file text.
     :param lines: physical lines split on ``"\\n"``.
-    :param denylist: compiled denylist rules.
+    :param deny_index: compiled Aho-Corasick denylist index.
     :param findings: output list appended with ``AI010`` findings.
     """
-    lower_text = text.lower()
-    tokens: set[str] | None = None
-    active: list[DenyRule] = []
+    rules = deny_index.rules
+    nexts = deny_index.nexts
+    fail = deny_index.fail
+    term_id = deny_index.term_id
+    dict_link = deny_index.dict_link
+    has_unbounded = deny_index.has_unbounded
 
-    for rule in denylist:
-        if rule.anchor:
-            if tokens is None:
-                tokens = set(WORD_RE.findall(lower_text))
+    for idx, line in enumerate(lines, 1):
+        s = 0
+        confirmed: set[int] = set()
+        lower = line.lower()
+        n = len(lower)
 
-            if rule.anchor not in tokens:
+        for col, ch in enumerate(lower):
+            while s and ch not in nexts[s]:
+                s = fail[s]
+
+            s = nexts[s].get(ch, 0)
+            d = s if term_id[s] != -1 else dict_link[s]
+
+            if not d:
                 continue
-        elif rule.lower not in lower_text:
-            continue
 
-        active.append(rule)
+            right_word = col + 1 < n and WORD_CHAR_RE.match(lower[col + 1]) is not None
 
-    if not active:
-        return
+            if right_word and not has_unbounded:
+                continue
 
-    lower_lines = lower_text.split("\n")
-    starts = [0]
+            while d:
+                rid = term_id[d]
+                d = dict_link[d]
 
-    for ln in lower_lines[:-1]:
-        starts.append(starts[-1] + len(ln) + 1)
+                if rid in confirmed:
+                    continue
 
-    for rule in active:
-        pos = lower_text.find(rule.lower)
+                rule = rules[rid]
 
-        while pos != -1:
-            idx = bisect.bisect_right(starts, pos)
+                if not rule.word_bounded or (
+                    not right_word
+                    and (col + 1 == rule.lower_len or WORD_CHAR_RE.match(lower[col - rule.lower_len]) is None)
+                ):
+                    confirmed.add(rid)
 
-            if rule.pattern.search(lines[idx - 1]):
-                findings.append(Finding(rel, idx, "AI010", "CRITICAL", f"public-surface denylist term '{rule.term}' matched"))
-
-            next_start = starts[idx] if idx < len(starts) else len(lower_text)
-            pos = lower_text.find(rule.lower, next_start)
+        for rid in sorted(confirmed):
+            findings.append(Finding(rel, idx, "AI010", "CRITICAL", f"public-surface denylist term '{rules[rid].term}' matched"))
 
 
 def scan(repo: Path, scope: str, base: str | None) -> list[Finding]:
@@ -1508,8 +1569,8 @@ def scan(repo: Path, scope: str, base: str | None) -> list[Finding]:
 
         lines = text.split("\n")
 
-        if denylist and rel != DENYLIST_REL and rel in ctx.tracked_set:
-            _scan_denylist(rel, text, lines, denylist, findings)
+        if denylist is not None and rel != DENYLIST_REL and rel in ctx.tracked_set:
+            _scan_denylist(rel, lines, denylist, findings)
 
         ext = Path(rel).suffix.lower()
 
