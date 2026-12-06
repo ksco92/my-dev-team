@@ -7,11 +7,10 @@ status: done
 ## Context
 
 `pr-reviewer` currently runs manual, sequential file-edit mutation loops on Python diffs, which is
-slow and duplicates mechanical AST checks that `max-lint mutate` (shipped in `ksco92/rattata`
-`0.14.0`) automates in parallel with caching. Updating `python-coding-guide.md`, `pr-reviewer.md`,
-and `context/tpm/briefing.md` steers Python 3.13+ repos toward `max-lint` when available and
-reserves `pr-reviewer`'s manual mutation probes for semantic/regression checks on the targeted test
-file.
+slow and duplicates mechanical AST checks that `max-lint mutate` (shipped in `max-lint` `0.14.0`)
+automates in parallel with caching. Updating `python-coding-guide.md`, `pr-reviewer.md`, and
+`context/tpm/briefing.md` steers Python 3.13+ repos toward `max-lint` when available and reserves
+`pr-reviewer`'s manual mutation probes for semantic/regression checks on the targeted test file.
 
 ## Requirements
 
@@ -59,7 +58,7 @@ file.
 
 ## Dependencies
 
-- Blocked by: `ksco92/rattata#40` · Blocks: none
+- Blocked by: none · Blocks: none
 
 ## Out of Scope
 
