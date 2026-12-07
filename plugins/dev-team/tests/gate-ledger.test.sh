@@ -172,13 +172,16 @@ printf '999999\n' >"$stale_conc_lock/pid"
 record_five_gates conc/repo 3 hcs1
 check "concurrent records racing on stale lock preserve all 5 gates" \
   "$("$GL" check conc/repo 3 hcs1 --repo-dir "$TMP" >/dev/null 2>&1; echo $?)" "0"
+check "concurrent records remove stale legacy lock directory" \
+  "$(test -d "$stale_conc_lock" && echo present || echo gone)" "gone"
 
-stale_reclaim_lock="$GATE_LEDGER_ROOT/conc__repo/4.json.lock"
-mkdir -p "$stale_reclaim_lock" "${stale_reclaim_lock}.reclaim"
-printf '999999\n' >"$stale_reclaim_lock/pid"
-printf '999999\n' >"${stale_reclaim_lock}.reclaim/pid"
-check "stale reclaim lock does not block reclaiming stale lock" \
-  "$("$GL" record conc/repo 4 pr-reviewer PASS 0 hsr1 sonnet >/dev/null 2>&1; echo $?)" "0"
+live_lock="$GATE_LEDGER_ROOT/conc__repo/4.json.lock"
+mkdir -p "$live_lock"
+printf '%s\n' "$$" >"$live_lock/pid"
+"$GL" reset conc/repo 4 >/dev/null
+check "reset preserves legacy lock directory held by live PID" \
+  "$(test -d "$live_lock" && echo present || echo gone)" "present"
+rm -rf "$live_lock"
 
 echo "$pass passed, $fail failed"
 (( fail == 0 ))
