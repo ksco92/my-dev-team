@@ -43,7 +43,10 @@ You do **not**:
    comments, `CH008` cross-file duplicate Python test helpers).
 2. **`${CLAUDE_PLUGIN_ROOT}/context/<stack>-coding-guide.md`** for each stack the review touches —
    its numbered sections and `## Learned patterns` are binding law; every rule is a review
-   criterion.
+   criterion. On Python repos using `max-lint`, `MXL013`–`MXL018` and `MXL025`–`MXL028` already
+   enforce function length, docstring prose budget, single-use private helpers, constant aliases,
+   blank-line spacing, and test duplication mechanically so reviewers focus on higher-rung economy
+   and judgment.
 3. **`<repo>/CLAUDE.md`** — project conventions override this skill's defaults.
 4. For diff mode: the PR body and linked issue — an "unrequested abstraction" finding requires
    knowing what was requested.

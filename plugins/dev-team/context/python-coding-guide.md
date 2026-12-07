@@ -22,6 +22,9 @@ it still follow the baseline style and testing rules below.
 
 - **Formatting & imports:** `black` (130 chars), `isort` (`profile = "black"`),
   `add-trailing-comma`, `flake8-commas`, `flake8-multiline-containers`.
+- **Blank-line spacing (`MXL025`):** `max_lint.spacing` runs after `isort` and before `flake8`,
+  inserting missing blank lines in write mode and checking without modifying files in `--check`
+  mode; skips `exclude`, `# fmt: off`/`# fmt: skip`/`# yapf: disable`, bare `\r`, and non-UTF-8.
 - **Typing:** strict `mypy` (`disallow_untyped_defs`, `no_implicit_optional`,
   `disallow_any_explicit`, `disallow_any_generics`, `disallow_any_unimported`,
   `warn_redundant_casts`, `warn_return_any`), `flake8-annotations` (`ANN401`), and `MXL001` (bans
@@ -33,13 +36,31 @@ it still follow the baseline style and testing rules below.
   `check-return-types = false`, `check-yield-types = false`,
   `skip-checking-short-docstrings = false`, `skip-checking-private-functions = false`,
   `allow-init-docstring = true`, `check-class-attributes = false`), and `MXL002` (module docstring
-  <= 10 physical lines).
-- **Code health & tests (`MXL003`–`MXL012`):** single-exception `except` clauses (`MXL003`), no
-  silent broad `except: pass` (`MXL004`), prose comment/docstring ratio <= 40% (`MXL005`), no bare
-  `NotImplementedError()` (`MXL006`), block nesting <= 4 (`MXL007`), no documented absences
+  <= 10 physical lines); `D103`, `DOC101`, and `DOC103` are automatically ignored under `test-paths`
+  so test functions may omit trivial docstrings and never document fixtures with `:param:`
+  (`MXL022`).
+- **Code health & tests (`MXL003`–`MXL024`, flake8):** single-exception `except` clauses (`MXL003`),
+  no silent broad `except: pass` (`MXL004`), prose comment/docstring ratio <= 40% (`MXL005`), no
+  bare `NotImplementedError()` (`MXL006`), block nesting <= 4 (`MXL007`), no documented absences
   (`MXL008`), no `TODO`/`FIXME`/`XXX`/`HACK` crumbs in production source (`MXL009`), pytest-only
   module-level test functions allowing `unittest.mock` (`MXL010`), `with patch(...)` instead of
-  `@patch` decorators (`MXL011`), and no sibling `test_*` imports (`MXL012`).
+  `@patch` decorators (`MXL011`), no sibling `test_*` imports (`MXL012`), production functions <= 60
+  code lines outside `test-paths` (`MXL013`), raised literal/f-string messages end with a period
+  (`MXL014`), class method ordering (`dunders → public → _private`, `MXL015`), function/method
+  docstring prose <= 4 lines and <= a private helper's code lines (`MXL016`), no single-use
+  one-statement module-level private helpers (`MXL017`), no module-level `UPPER_SNAKE` aliases
+  outside `__all__` and `TypeAlias` (`MXL018`), no direct `in json.loads(...)` checks without `dict`
+  validation (`MXL019`), no `conftest` imports in `test-paths` (`MXL020`), no
+  `patch("<module>.time.sleep")` in `test-paths` (`MXL021`), no `:param:` fields in `def test_*`
+  docstrings in `test-paths` (`MXL022`), no stateless 1–2 method
+  `*Manager`/`*Helper`/`*Handler`/`*Service` wrapper classes (`MXL023`), and no vacuous assertions
+  in `test-paths` (`assert True`, `assert X == X`, `assert X is X`, `MXL024`).
+- **Suite & lockfile (`max_lint.suite`, `MXL026`–`MXL029`):** read-only cross-file step checking no
+  cross-suite duplicate `def test_*` / `async def test_*` names under `test-paths` (`MXL026`), no
+  cross-file duplicate non-`test_` helpers under `test-paths` (`>= 5` AST statements or `>= 10`
+  non-blank body lines, `MXL027`), no unparametrized parametrize candidates under `test-paths` (3+
+  constant-normalized test clones in one file or `for`/`async for` over 2+ literal items with
+  `assert`, `MXL028`), and `pyproject.toml` `[project].version` synced with `uv.lock` (`MXL029`).
 - **Coverage:** 95% branch coverage (`pytest-cov` with `precision = 2`).
 - **Mutation testing (`max-lint mutate`):** runs `pytest-gremlins` in parallel with caching
   (`max-lint mutate --diff main`, optionally narrowed with `--tests <path>`, for PR-scoped
@@ -58,19 +79,21 @@ Test functions under `tests/` follow the test docstring rule below.
 
 - **Imperative summary line**, sized to the budget in
   `${CLAUDE_PLUGIN_ROOT}/context/agent-baseline.md` (Comment, docstring, and helper budget): state
-  the contract plus at most one constraint the signature cannot show.
+  the contract plus at most one constraint the signature cannot show (`MXL016` caps function/method
+  docstring prose at 4 lines and no longer than a private helper's code lines).
 - **Parameter descriptions** end with a period and state what the name and type hint cannot (units,
   bounds, what `None` means), never restating default values the signature shows.
 - **`:raises:` lines** document only exceptions raised by a literal `raise` statement in the
   function's own body, never exceptions propagated from callees.
 - **Structure first:** multi-step docstrings use a numbered list of steps with rationale kept to one
   trailing clause per step.
-- **No single-use one-statement helpers:** inline a private `_helper()` with one call site and one
-  statement.
+- **No single-use one-statement helpers (`MXL017`):** inline a private `_helper()` with one call
+  site and one statement.
 
 ### Blank Lines Around Multi-line Statements
 
-Readability convention for scanning functions top to bottom (outside `black`'s scope):
+Readability convention for scanning functions top to bottom (outside `black`'s scope; enforced by
+`MXL025` in `max-lint`):
 
 1. **`return` always gets a blank line above it**, regardless of what precedes it.
 2. **A `for`/`if`/`while`/`with` block gets a blank line above it** (when not first in its block)
@@ -90,7 +113,8 @@ lines between clauses.
 - **A comment explaining why code is copied instead of imported** is itself the finding: fix the
   import path and delete both the copy and the explanation.
 - **Constant comments** stay to two lines or fewer and annotate the constant directly; never alias a
-  shared constant (`LOCAL = SHARED`) just to hang a comment on it.
+  shared constant (`LOCAL = SHARED`, banned by `MXL018` outside `__all__` and `TypeAlias`) just to
+  hang a comment on it.
 
 #### Section Separators (ETL Job Modules)
 
@@ -103,7 +127,8 @@ small private helpers group them under one `# Helpers` banner; test files use si
 
 ### Error Handling & Defensive Code
 
-- **Exception messages** are specific, include relevant context, and end with a period.
+- **Exception messages:** are specific, include relevant context, and end with a period (`MXL014`
+  checks raised literal and f-string messages).
 - **Exception clauses (`MXL003`):** always use stacked single-exception clauses so each branch has
   its own test; Python 3.14 (PEP 758) `except A, B:` is rejected and `black` rewrites tuple forms
   into it on `py314` targets.
@@ -113,11 +138,13 @@ small private helpers group them under one `# Helpers` banner; test files use si
 ### Naming, Organization & Lockfiles
 
 - `snake_case` for modules, functions, variables; `PascalCase` for classes; `UPPER_SNAKE_CASE` for
-  constants; leading `_` for private helpers; order class methods `__init__`, public, private.
+  constants; leading `_` for private helpers; order class methods `__init__`/dunders, public,
+  private (`MXL015`); keep production functions <= 60 code lines (`MXL013`) and avoid stateless 1–2
+  method `*Manager`/`*Helper`/`*Handler`/`*Service` wrappers (`MXL023`).
 - Initialize all instance attributes in `__init__`. Use standard `logging` (`info`, `warning`,
   `error`, `debug`) and early returns for error conditions.
 - After bumping the version in `pyproject.toml`, run `uv lock` and commit `uv.lock` in the same
-  commit; verify by grepping the committed file, not the working tree.
+  commit (`MXL029`); verify by grepping the committed file, not the working tree.
 
 ---
 
@@ -127,21 +154,25 @@ small private helpers group them under one `# Helpers` banner; test files use si
   allowing `unittest.mock` for patching). Mirror source paths as `test_<module>.py`, annotate every
   test function `-> None`, and keep tests independent.
 - **Test docstrings:** carry only what the test name cannot (e.g. a boundary condition); omit when
-  it would paraphrase the name. Never document fixtures as `:param:` lines.
+  it would paraphrase the name (`D103`/`DOC101`/`DOC103` ignored under `test-paths`). Never document
+  fixtures as `:param:` lines (`MXL022`).
 - **Mocking:** import from `unittest.mock` (`MagicMock`, `patch`, `ANY`) and always use
   `with patch(...)` context managers (tuple syntax for multiple patches), never `@patch` decorators
-  (`MXL011`). For boto3, prefer a top-level mock function patching
-  `botocore.client.BaseClient._make_api_call` that raises `ValueError` on unexpected operations.
+  (`MXL011`), and never `patch("<module>.time.sleep")` (`MXL021`). For boto3, prefer a top-level
+  mock function patching `botocore.client.BaseClient._make_api_call` that raises `ValueError` on
+  unexpected operations.
 - **Test suite structure:**
   - Three or more test functions with identical bodies after replacing literals, or a test looping
-    over a literal list of cases with `assert`, become one `pytest.mark.parametrize` test.
+    over a literal list of cases with `assert`, become one `pytest.mark.parametrize` test
+    (`MXL028`); avoid vacuous assertions (`MXL024`).
   - Split a test module over ~500 lines covering multiple features into one module per feature.
   - A deterministic read-only artifact built identically by 3+ tests becomes a `scope="module"`
     fixture (using `tmp_path_factory` for files).
   - Rename any `_underscored` helper imported by another module to public; replace
     `from conftest import` with a fixture or a non-`test_` support module (`MXL012` bans sibling
-    `test_*` imports).
-  - Check duplicate test names across the whole suite, not per module.
+    `test_*` imports; `MXL020` bans `conftest` imports; `MXL027` flags duplicate cross-file
+    helpers).
+  - Check duplicate test names across the whole suite, not per module (`MXL026`).
   - Three or more keyword arguments forwarded unchanged through 2+ functions become one frozen
     dataclass parameter.
   - Inline a module constant read once unless its name documents an external contract (vendor limit,
@@ -180,9 +211,9 @@ section above and leaves this list.
   position (the first string statement of a module, class or function), less their `:param:`,
   `:return:` and `:raises:` lines; a scan for `#` lines or triple quotes counts an embedded script
   or fixture string as prose.
-- Check that a parsed JSON value is a `dict` before testing a key with `in`
-  (`"K" in json.loads(x)`): on a number or `None` it raises `TypeError`, and on a list or a string
-  it tests element or substring membership.
+- Check that a parsed JSON value is a `dict` before testing a key with `in` (`"K" in json.loads(x)`,
+  `MXL019`): on a number or `None` it raises `TypeError`, and on a list or a string it tests element
+  or substring membership.
 - A PySpark field stays non-nullable through `F.lit` of a non-None value, `F.localtimestamp()` and
   arithmetic over non-nullable columns, and turns nullable through `F.to_date(F.lit(text))`, an
   aggregate, a cast of a nullable input or the optional side of an outer join; `where(isNotNull())`
@@ -195,8 +226,8 @@ section above and leaves this list.
   (PySpark's `CapturedException`, a gRPC status wrapper), trigger one real refusal and check its
   Python class before trusting the handler or its tests; a converter passes an exception it does not
   recognise through raw, and a test fake that subclasses the caught type cannot show that.
-- `patch("<module>.time.sleep")` sets `sleep` on the one shared `time` module, so another thread
-  that sleeps during the test consumes the mock's side effects; patch the module's own name
+- `patch("<module>.time.sleep")` (`MXL021`) sets `sleep` on the one shared `time` module, so another
+  thread that sleeps during the test consumes the mock's side effects; patch the module's own name
   (`patch("<module>.time")`) and set `sleep` on that mock.
 - Before recommending a pip option as a security control, test it against every form a caller can
   supply (wheel, source distribution, requirements file, direct path or URL), each with the other
@@ -232,3 +263,9 @@ section above and leaves this list.
 - Pinning a child Python linter's config does not pin libraries its plugins embed (such as
   `docutils.conf` under flake8 docstring plugins); isolate them explicitly (e.g. `DOCUTILSCONFIG`)
   and prove in a scratch copy that a planted config file leaves a sentinel untouched.
+- Keep a `# gremlin: pardon[...]` comment on a single-line `if` header or bind a short intermediate
+  boolean before it, because `black` wraps long headers onto multiple lines and leaves the comment
+  on the closing `):` line while `pytest-gremlins` anchors the mutant to the `if` line.
+- Keep consecutive same-section `import` statements dense inside function bodies and
+  `if TYPE_CHECKING:` blocks when writing a custom blank-line formatter, because
+  `isort --check-only` rejects blank lines between adjacent imports.
