@@ -7,6 +7,7 @@ PLUGIN="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LINT="$PLUGIN/bin/lesson-lint"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 
 pass=0
 fail=0

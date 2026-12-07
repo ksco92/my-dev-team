@@ -7,6 +7,7 @@ PLUGIN="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 export GATE_LEDGER_ROOT="$TMP/ledger"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 LEDGER="$PLUGIN/bin/gate-ledger"
 on_main="$TMP/on-main"
 on_feature="$TMP/on-feature"

@@ -99,30 +99,94 @@ ledger_path() {
   printf '%s/%s/%s.json' "$LEDGER_ROOT" "$slug" "$id"
 }
 
-acquire_lock() {
-  local lockdir="$1" attempts=0 holder=""
-  while ! mkdir "$lockdir" 2>/dev/null; do
-    if [[ -f "$lockdir/pid" ]]; then
-      holder="$(cat "$lockdir/pid" 2>/dev/null || true)"
-      if [[ "$holder" =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then
-        release_lock "$lockdir"
-        continue
-      fi
-    fi
-    attempts=$((attempts + 1))
-    if (( attempts >= 100 )); then
-      echo "gate-ledger: timed out waiting for lock $lockdir" >&2
-      return 1
-    fi
-    sleep 0.05
-  done
-  printf '%s\n' "$$" > "$lockdir/pid"
-}
+run_locked_ledger_op() {
+  python3 - "$@" <<'PY'
+import datetime, fcntl, json, os, sys, tempfile
 
-release_lock() {
-  local lockdir="$1"
-  rm -f "$lockdir/pid" 2>/dev/null || true
-  rmdir "$lockdir" 2>/dev/null || true
+
+def _clean_legacy_lock(lockdir: str) -> None:
+    if not os.path.isdir(lockdir) or os.path.islink(lockdir):
+        return
+    pid_path = os.path.join(lockdir, "pid")
+    holder = ""
+    if not os.path.islink(pid_path):
+        try:
+            with open(pid_path, encoding="utf-8") as fh:
+                holder = fh.read().strip()
+        except OSError:
+            holder = ""
+    if holder.isdigit() and int(holder) > 0:
+        try:
+            os.kill(int(holder), 0)
+            return
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            return
+    try:
+        os.unlink(pid_path)
+    except OSError:
+        pass
+    try:
+        os.rmdir(lockdir)
+    except OSError:
+        pass
+
+
+op = sys.argv[1]
+path = sys.argv[2]
+parent = os.path.dirname(path)
+if op == "reset" and not os.path.isdir(parent):
+    sys.exit(0)
+os.makedirs(parent, exist_ok=True)
+fd = os.open(f"{path}.flock", os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    _clean_legacy_lock(f"{path}.lock")
+    if op == "reset":
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        sys.exit(0)
+    repo, change_id, gate, verdict, findings_s, head, model = sys.argv[3:10]
+    findings = int(findings_s)
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    entry = {"verdict": verdict, "findings": findings, "model": model, "at": now}
+    data = None
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as fh:
+            existing = json.load(fh)
+        if isinstance(existing, dict) and existing.get("head") == head and isinstance(existing.get("gates"), dict):
+            data = existing
+    if data is None:
+        data = {"repo": repo, "id": change_id, "head": head, "gates": {}}
+    data["gates"][gate] = entry
+    tmp_fd, tmp_path = tempfile.mkstemp(prefix=f"{os.path.basename(path)}.tmp.", dir=parent)
+    try:
+        with os.fdopen(tmp_fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2)
+            fh.write("\n")
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+    hist_path = f"{path[:-5]}.history.jsonl" if path.endswith(".json") else f"{path}.history.jsonl"
+    hist_entry = {
+        "repo": repo, "id": change_id, "head": head, "gate": gate,
+        "verdict": verdict, "findings": findings, "model": model, "at": now,
+    }
+    try:
+        with open(hist_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(hist_entry, separators=(",", ":")) + "\n")
+    except OSError:
+        sys.exit(1)
+finally:
+    os.close(fd)
+PY
 }
 
 cmd_record() {
@@ -133,30 +197,7 @@ cmd_record() {
   case "$verdict" in PASS|FAIL|BLOCKED) ;; *) echo "gate-ledger: verdict must be PASS|FAIL|BLOCKED" >&2; exit 2 ;; esac
   [[ "$findings" =~ ^[0-9]+$ ]] || { echo "gate-ledger: findings must be an integer" >&2; exit 2; }
   local path; path="$(ledger_path "$repo" "$id")"
-  mkdir -p "$(dirname "$path")"
-  local lockdir="${path}.lock" tmp=""
-  acquire_lock "$lockdir"
-  trap 'rm -f "${tmp:-}"; release_lock "$lockdir"' EXIT
-  tmp="$(mktemp "${path}.tmp.XXXXXX")"
-  local now; now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  if [[ -f "$path" ]] && [[ "$(jq -r .head "$path")" == "$head" ]]; then
-    jq --arg g "$gate" --arg v "$verdict" --argjson f "$findings" --arg t "$now" --arg m "$model" \
-      '.gates[$g] = {verdict: $v, findings: $f, model: $m, at: $t}' "$path" > "$tmp"
-  else
-    # new PR or new head: start a fresh ledger for this head
-    jq -n --arg repo "$repo" --arg id "$id" --arg head "$head" --arg g "$gate" --arg v "$verdict" \
-      --argjson f "$findings" --arg t "$now" --arg m "$model" \
-      '{repo: $repo, id: $id, head: $head, gates: {($g): {verdict: $v, findings: $f, model: $m, at: $t}}}' > "$tmp"
-  fi
-  mv "$tmp" "$path"
-  local hist_rc=0
-  jq -nc --arg repo "$repo" --arg id "$id" --arg head "$head" --arg g "$gate" --arg v "$verdict" \
-    --argjson f "$findings" --arg m "$model" --arg t "$now" \
-    '{repo: $repo, id: $id, head: $head, gate: $g, verdict: $v, findings: $f, model: $m, at: $t}' \
-    >> "${path%.json}.history.jsonl" || hist_rc=$?
-  release_lock "$lockdir"
-  trap - EXIT
-  (( hist_rc == 0 )) || return "$hist_rc"
+  run_locked_ledger_op record "$path" "$repo" "$id" "$gate" "$verdict" "$findings" "$head" "$model"
   echo "recorded $gate=$verdict ($findings findings, $model) for $repo#$id @ ${head:0:12}"
 }
 
@@ -212,14 +253,8 @@ cmd_show() {
 cmd_reset() {
   [[ $# -eq 2 ]] || usage
   local path; path="$(ledger_path "$1" "$2")"
-  local lockdir="${path}.lock" holder=""
-  if [[ -d "$lockdir" ]]; then
-    holder="$(cat "$lockdir/pid" 2>/dev/null || true)"
-    if [[ ! "$holder" =~ ^[0-9]+$ ]] || ! kill -0 "$holder" 2>/dev/null; then
-      release_lock "$lockdir"
-    fi
-  fi
-  rm -f "$path" && echo "reset $path"
+  run_locked_ledger_op reset "$path"
+  echo "reset $path"
 }
 
 cmd_stats() {
