@@ -22,9 +22,10 @@ it still follow the baseline style and testing rules below.
 
 - **Formatting & imports:** `black` (130 chars), `isort` (`profile = "black"`),
   `add-trailing-comma`, `flake8-commas`, `flake8-multiline-containers`.
-- **Blank-line spacing (`MXL025`):** `max_lint.spacing` runs after `isort` and before `flake8`,
-  inserting missing blank lines in write mode and checking without modifying files in `--check`
-  mode; skips `exclude`, `# fmt: off`/`# fmt: skip`/`# yapf: disable`, bare `\r`, and non-UTF-8.
+- **Blank-line spacing (`MXL025`, `max-lint >= 0.15.0`):** `max_lint.spacing` runs after `isort` and
+  before `flake8`, inserting missing blank lines in write mode and checking without modifying files
+  in `--check` mode; skips `exclude`, `# fmt: off`/`# fmt: skip`/`# yapf: disable`, bare `\r`, and
+  non-UTF-8.
 - **Typing:** strict `mypy` (`disallow_untyped_defs`, `no_implicit_optional`,
   `disallow_any_explicit`, `disallow_any_generics`, `disallow_any_unimported`,
   `warn_redundant_casts`, `warn_return_any`), `flake8-annotations` (`ANN401`), and `MXL001` (bans
@@ -36,12 +37,12 @@ it still follow the baseline style and testing rules below.
   `check-return-types = false`, `check-yield-types = false`,
   `skip-checking-short-docstrings = false`, `skip-checking-private-functions = false`,
   `allow-init-docstring = true`, `check-class-attributes = false`), and `MXL002` (module docstring
-  <= 10 physical lines); `D103`, `DOC101`, and `DOC103` are automatically ignored under `test-paths`
-  so test functions may omit trivial docstrings and never document fixtures with `:param:`
-  (`MXL022`).
-- **Code health & tests (`MXL003`–`MXL024`, flake8):** single-exception `except` clauses (`MXL003`),
-  no silent broad `except: pass` (`MXL004`), prose comment/docstring ratio <= 40% (`MXL005`), no
-  bare `NotImplementedError()` (`MXL006`), block nesting <= 4 (`MXL007`), no documented absences
+  <= 10 physical lines); `max-lint >= 0.15.0` automatically ignores `D103`, `DOC101`, and `DOC103`
+  under `test-paths` so test functions may omit trivial docstrings (paired with `MXL022` below).
+- **Code health & tests (`MXL003`–`MXL024`, flake8; `MXL013`–`MXL024` require
+  `max-lint >= 0.15.0`):** single-exception `except` clauses (`MXL003`), no silent broad
+  `except: pass` (`MXL004`), prose comment/docstring ratio <= 40% (`MXL005`), no bare
+  `NotImplementedError()` (`MXL006`), block nesting <= 4 (`MXL007`), no documented absences
   (`MXL008`), no `TODO`/`FIXME`/`XXX`/`HACK` crumbs in production source (`MXL009`), pytest-only
   module-level test functions allowing `unittest.mock` (`MXL010`), `with patch(...)` instead of
   `@patch` decorators (`MXL011`), no sibling `test_*` imports (`MXL012`), production functions <= 60
@@ -55,12 +56,13 @@ it still follow the baseline style and testing rules below.
   docstrings in `test-paths` (`MXL022`), no stateless 1–2 method
   `*Manager`/`*Helper`/`*Handler`/`*Service` wrapper classes (`MXL023`), and no vacuous assertions
   in `test-paths` (`assert True`, `assert X == X`, `assert X is X`, `MXL024`).
-- **Suite & lockfile (`max_lint.suite`, `MXL026`–`MXL029`):** read-only cross-file step checking no
-  cross-suite duplicate `def test_*` / `async def test_*` names under `test-paths` (`MXL026`), no
-  cross-file duplicate non-`test_` helpers under `test-paths` (`>= 5` AST statements or `>= 10`
-  non-blank body lines, `MXL027`), no unparametrized parametrize candidates under `test-paths` (3+
-  constant-normalized test clones in one file or `for`/`async for` over 2+ literal items with
-  `assert`, `MXL028`), and `pyproject.toml` `[project].version` synced with `uv.lock` (`MXL029`).
+- **Suite & lockfile (`max_lint.suite`, `MXL026`–`MXL029`, `max-lint >= 0.15.0`):** read-only
+  cross-file step checking no cross-suite duplicate `def test_*` / `async def test_*` names under
+  `test-paths` (`MXL026`), no cross-file duplicate non-`test_` helpers under `test-paths` (`>= 5`
+  AST statements or `>= 10` non-blank body lines, `MXL027`), no unparametrized parametrize
+  candidates under `test-paths` (3+ constant-normalized test clones in one file or `for`/`async for`
+  over 2+ literal items with `assert`, `MXL028`), and `pyproject.toml` `[project].version` synced
+  with `uv.lock` (`MXL029`).
 - **Coverage:** 95% branch coverage (`pytest-cov` with `precision = 2`).
 - **Mutation testing (`max-lint mutate`):** runs `pytest-gremlins` in parallel with caching
   (`max-lint mutate --diff main`, optionally narrowed with `--tests <path>`, for PR-scoped
@@ -93,7 +95,7 @@ Test functions under `tests/` follow the test docstring rule below.
 ### Blank Lines Around Multi-line Statements
 
 Readability convention for scanning functions top to bottom (outside `black`'s scope; enforced by
-`MXL025` in `max-lint`):
+`MXL025` in `max-lint >= 0.15.0`):
 
 1. **`return` always gets a blank line above it**, regardless of what precedes it.
 2. **A `for`/`if`/`while`/`with` block gets a blank line above it** (when not first in its block)
@@ -158,8 +160,9 @@ small private helpers group them under one `# Helpers` banner; test files use si
   fixtures as `:param:` lines (`MXL022`).
 - **Mocking:** import from `unittest.mock` (`MagicMock`, `patch`, `ANY`) and always use
   `with patch(...)` context managers (tuple syntax for multiple patches), never `@patch` decorators
-  (`MXL011`), and never `patch("<module>.time.sleep")` (`MXL021`). For boto3, prefer a top-level
-  mock function patching `botocore.client.BaseClient._make_api_call` that raises `ValueError` on
+  (`MXL011`), and never `patch("<module>.time.sleep")` (`MXL021`; patch `<module>.time` and set
+  `sleep` on that mock so other threads keep the real `sleep`). For boto3, prefer a top-level mock
+  function patching `botocore.client.BaseClient._make_api_call` that raises `ValueError` on
   unexpected operations.
 - **Test suite structure:**
   - Three or more test functions with identical bodies after replacing literals, or a test looping
@@ -226,9 +229,6 @@ section above and leaves this list.
   (PySpark's `CapturedException`, a gRPC status wrapper), trigger one real refusal and check its
   Python class before trusting the handler or its tests; a converter passes an exception it does not
   recognise through raw, and a test fake that subclasses the caught type cannot show that.
-- `patch("<module>.time.sleep")` (`MXL021`) sets `sleep` on the one shared `time` module, so another
-  thread that sleeps during the test consumes the mock's side effects; patch the module's own name
-  (`patch("<module>.time")`) and set `sleep` on that mock.
 - Before recommending a pip option as a security control, test it against every form a caller can
   supply (wheel, source distribution, requirements file, direct path or URL), each with the other
   conditions removed; `--dry-run` still runs a source distribution's build backend, and
