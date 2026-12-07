@@ -37,19 +37,21 @@ from the CLI layer).
 - Tests that only mock the unit under test and assert the mock was called, proving nothing about
   real behavior.
 - Constant-echo tests that assert a module constant equals itself or its own derivation expression
-  (HIGH when 3+ appear in a suite).
+  (HIGH when 3+ appear in a suite; vacuous assertions like `assert True`, `assert X == X`, and
+  `assert X is X` are checked mechanically on Python repos with `max-lint >= 0.15.0` by `MXL024`).
 - Unfalsifiable downstream-invariant tests whose assertion passes even when the feature under test
   is reverted.
 - Cross-test-file private helper duplication (same 10+ line fixture builder copy-pasted across test
   files instead of living in `conftest.py` or a shared test helper; Python top-level helpers are
-  checked by `CH008`).
+  checked mechanically by `CH008` and on Python repos with `max-lint >= 0.15.0` by `MXL027`).
 - Tests that read the developer's ambient environment variables or home directory for "default"
   assertions instead of isolating them.
 
 ### 4.5 Noun-suffix class proliferation (HIGH)
 
 Unjustified `FooManager` / `BarHelper` / `BazHandler` / `QuxService` wrapper classes that hold no
-state and wrap 1–2 functions (Java-shaped boilerplate in Python/TypeScript).
+state and wrap 1–2 functions (Java-shaped boilerplate in Python/TypeScript; stateless 1–2 method
+Python wrapper classes are checked mechanically on repos with `max-lint >= 0.15.0` by `MXL023`).
 
 ### 4.6 Identical file-header docstring templates (HIGH)
 
