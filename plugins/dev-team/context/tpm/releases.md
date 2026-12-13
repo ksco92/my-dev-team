@@ -20,9 +20,10 @@ with `briefing.md` before the first brief of such a run.
 - Before a release that bumps the minor, run the `audit` skill on the repository with
   `--lenses=claims,cold-read` and put its decision list to the owner, who answers it before the
   release change opens.
-- After the release change merges, record its merge commit. Where the merge publishes, confirm on
-  the registry that the version exists and, where the registry records a source commit, that it
-  names that commit, before tagging; where the tag publishes, tag first and confirm after.
+- After the release change merges, record its merge commit. Where the merge publishes, poll the
+  registry's metadata with a timeout before treating a missing version as failed and confirm that
+  the version exists (and, where the registry records a source commit, that it names that commit)
+  before tagging; where the tag publishes, tag first and confirm after.
 - When a confirmation fails, stop the release step and tell the owner.
 - The orchestrator tags exactly that commit `v<version>`, pushes the tag, and creates the host's
   release for that existing tag from the version's changelog section where no workflow does, with
