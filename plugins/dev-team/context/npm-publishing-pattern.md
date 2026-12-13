@@ -126,10 +126,10 @@ to the package's manifest.
 For a brand-new package, publish the initial version once manually so the package exists on
 npmjs.com before configuring a trusted publisher.
 
-Configure the trusted publisher on npmjs.com (package **Settings → Trusted publishing**), reading
-the live vendor form rather than recalling field names: match the GitHub owner, repository, workflow
+Configure the trusted publisher on npmjs.com (package Settings → Trusted publishing), reading the
+live vendor form rather than recalling field names: match the GitHub owner, repository, workflow
 filename (`publish.yml`), and optional GitHub Actions `Environment name` (not a git branch), and
-tick **`Allow npm publish`** under Allowed actions when the workflow runs `npm publish` directly
+tick `Allow npm publish` under Allowed actions when the workflow runs `npm publish` directly
 (stage-only connections reject `npm publish` with `403 OIDC permission denied for this action`).
 
 Existing trusted publisher connections cannot edit their fixed repository or workflow fields —
