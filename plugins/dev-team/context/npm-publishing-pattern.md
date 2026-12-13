@@ -48,43 +48,73 @@ base.
 Continuous delivery to npm: every push to `main` (every PR merge) publishes **only if** the version
 in `package.json` is newer than what is on the registry, so a forgotten bump is a harmless no-op.
 
-- Triggers: `push: branches: [main]` plus `workflow_dispatch`.
-- Auth: **npm trusted publishing via GitHub OIDC — no `NPM_TOKEN` secret.** Set
-  `permissions: id-token: write`, upgrade the npm CLI (trusted publishing needs npm >= 11.5.1), and
-  publish with `--provenance`.
+- Triggers: `push: branches: [main]` plus `workflow_dispatch`, with both jobs gated on
+  `github.ref == 'refs/heads/main'` so `workflow_dispatch` cannot publish from another branch.
+- Auth: **npm trusted publishing via GitHub OIDC — no `NPM_TOKEN` secret.** Set workflow-level
+  `permissions: {}`, isolate lint, tests, build, and the registry version check in a read-only
+  `verify` job (`contents: read`), and grant `id-token: write` only to a separate `publish` job that
+  runs `npm ci --ignore-scripts` and `npm publish --access public --provenance --ignore-scripts`.
+  Use Node 24 (which bundles `npm >= 11.5.1`) and omit floating `npm install -g npm@latest` inside
+  the `id-token: write` job; if a repo must stay on Node 22, pin an exact npm version instead of
+  `@latest`.
 - A `concurrency` group prevents overlapping publishes.
 
-The gate and publish steps:
+The verify and publish jobs:
 
 ```yaml
-permissions:
-  contents: read
-  id-token: write
-steps:
-  - uses: actions/checkout@v4
-  - uses: actions/setup-node@v4
-    with:
-      node-version: 22
-      cache: npm
-      registry-url: https://registry.npmjs.org
-  - run: npm install -g npm@latest   # trusted publishing needs npm >= 11.5.1
-  - run: npm ci
-  - run: npm run lint
-  - run: npm test
-  - run: npm run build
-  - name: Compare package.json version against the registry
-    id: check
-    run: |
-      local_version=$(node -p "require('./package.json').version")
-      registry_version=$(npm view <pkg> version 2>/dev/null || echo "0.0.0")
-      if [ "$local_version" = "$registry_version" ]; then
-        echo "skip=true"  >> "$GITHUB_OUTPUT"
-      else
-        echo "skip=false" >> "$GITHUB_OUTPUT"
-      fi
-  - name: Publish
-    if: steps.check.outputs.skip == 'false'
-    run: npm publish --access public --provenance
+permissions: {}
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - name: Compare package.json version against the registry
+        id: check
+        run: |
+          local_version=$(node -p "require('./package.json').version")
+          registry_version=$(npm view <pkg> version 2>/dev/null || echo "0.0.0")
+          if [ "$local_version" = "$registry_version" ]; then
+            echo "skip=true"  >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    needs: verify
+    if: needs.verify.outputs.skip == 'false' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Publish
+        run: npm publish --access public --provenance --ignore-scripts
 ```
 
 For a monorepo, add `defaults.run.working-directory: <package-dir>` (e.g. `packages/core`) and
@@ -93,10 +123,20 @@ to the package's manifest.
 
 ## 4. npm trusted publishing setup (one-time, per package)
 
-Before the first publish, configure the trusted publisher at npmjs.com (the package's Settings →
-Trusted publishing, or your account's publishing settings): GitHub repo `<owner>/<repo>`, workflow
-filename `publish.yml`, branch `main`. All three must match the workflow exactly. Until this is
-configured, the publish step fails without harm; CI and the version check still run.
+For a brand-new package, publish the initial version once manually so the package exists on
+npmjs.com before configuring a trusted publisher.
+
+Configure the trusted publisher on npmjs.com (package **Settings → Trusted publishing**), reading
+the live vendor form rather than recalling field names: match the GitHub owner, repository, workflow
+filename (`publish.yml`), and optional GitHub Actions `Environment name` (not a git branch), and
+tick **`Allow npm publish`** under Allowed actions when the workflow runs `npm publish` directly
+(stage-only connections reject `npm publish` with `403 OIDC permission denied for this action`).
+
+Existing trusted publisher connections cannot edit their fixed repository or workflow fields —
+delete and recreate the connection to change them. A new connection must complete its first
+successful publish within two days or it expires, so add or recreate a connection right before a
+release. Until configured, the publish step fails without harm while CI and the version check still
+run.
 
 ## 5. Version-bump rules
 
