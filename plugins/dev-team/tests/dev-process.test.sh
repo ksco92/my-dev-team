@@ -62,19 +62,22 @@ out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$link
 check "the hook neither prints nor names a symlinked repo file" "$(grep -c -e secret-target -e "$linked" -e outside.md <<<"$out")" "0"
 
 # Arguments: each misuse exits 1 with the usage lines.
-usage_text="dev-process path [--repo <dir>]                       the resolved file
-dev-process show [<section>] [--repo <dir>]           the file, or one \`## \` section by its first word
-dev-process get <key> [--repo <dir>]                  one frontmatter value
-dev-process models [--harness <name>] [--repo <dir>]  the resolved \`## Models\` section, or one harness
-dev-process models-path [--repo <dir>]                the file supplying \`## Models\`
-dev-process model <harness> <role> [--repo <dir>]     model, effort, and backend for one role"
+usage_text="dev-process path [--repo <dir>]                                 the resolved file
+dev-process show [<section>|--without <section>] [--repo <dir>]  the file, one \`## \` section, or minus one
+dev-process get <key> [--repo <dir>]                            one frontmatter value
+dev-process models [--harness <name>] [--repo <dir>]            the resolved \`## Models\` section, or one harness
+dev-process models-path [--repo <dir>]                          the file supplying \`## Models\`
+dev-process model <harness> <role> [--repo <dir>]               model, effort, and backend for one role"
 for argv in \
   "path --repo $TMP/missing" "path --repo=$repo" "path --bogus" "show --bogus" "get --bogus" \
   "path extra" "show tracker extra" "get tracker host" "get" "" "bogus" \
   "path --harness claude-code" "show --harness claude-code" "get tracker --harness claude-code" \
   "models-path --harness claude-code" "models-path extra" "models extra" "models --harness" \
   "models --bogus" "model" "model claude-code" "model claude-code low extra" \
-  "model claude-code low --harness claude-code"; do
+  "model claude-code low --harness claude-code" \
+  "path --without models" "get tracker --without models" "models-path --without models" \
+  "models --without models" "model claude-code low --without models" \
+  "show tracker --without models" "show --without" "show --without models extra"; do
   read -ra words <<<"$argv"
   err="$(HOME="$empty_home" "$DP" "${words[@]+"${words[@]}"}" 2>&1 >/dev/null)"
   check "'dev-process $argv' exits 1" "$?" "1"
@@ -83,6 +86,9 @@ done
 err="$(HOME="$empty_home" "$DP" models --harness "" 2>&1 >/dev/null)"
 check "empty --harness exits 1" "$?" "1"
 check "empty --harness prints usage" "$err" "$usage_text"
+err="$(HOME="$empty_home" "$DP" show --without "" 2>&1 >/dev/null)"
+check "empty --without exits 1" "$?" "1"
+check "empty --without prints usage" "$err" "$usage_text"
 err="$(HOME="$empty_home" "$DP" model "" low 2>&1 >/dev/null)"
 check "empty model harness exits 1" "$?" "1"
 check "empty model harness prints usage" "$err" "$usage_text"
@@ -208,6 +214,8 @@ tracker body
 ## Code host: none
 
 host body
+
+| leaked | bad-model | | |
 MD
 check "models-path falls back to machine tier when repo omits ## Models" \
   "$(HOME="$models_home" "$DP" models-path --repo "$repo")" "$models_home/.claude/DEV_PROCESS.md"
@@ -219,6 +227,155 @@ check "models-path picks repo tier when it has unfenced ## Models" \
   "$(HOME="$models_home" "$DP" models-path --repo "$models_repo")" "$models_repo/DEV_PROCESS.md"
 check "fenced ## Models in repo is ignored and falls back to machine tier" \
   "$(HOME="$models_home" "$DP" models-path --repo "$fenced_models_repo")" "$models_home/.claude/DEV_PROCESS.md"
+check "show --without models strips mid-file ## Models and stops at next heading" \
+  "$(HOME="$empty_home" "$DP" show --without models --repo "$mid_models_repo" | grep -c -e '^## Models$' -e 'haiku' -e '^## Code host: none$' -e 'leaked')" "2"
+check "show --without models leaves file without ## Models byte-identical" \
+  "$(HOME="$empty_home" "$DP" show --without models --repo "$repo")" "$(cat "$repo/DEV_PROCESS.md")"
+check "mid-file models stops at next ## heading" \
+  "$(HOME="$empty_home" "$DP" models --repo "$mid_models_repo" | grep -c -e '^## Code host: none$' -e 'leaked')" "0"
+check "mid-file models --harness stops at next ## heading" \
+  "$(HOME="$empty_home" "$DP" models --harness claude-code --repo "$mid_models_repo" | grep -c -e '^## Code host: none$' -e 'leaked')" "0"
+HOME="$empty_home" "$DP" model claude-code leaked --repo "$mid_models_repo" >/dev/null 2>&1
+check "mid-file model lookup does not read pipe table after next ## heading" "$?" "1"
+
+# Relative --repo paths containing '=' must not be treated as awk variable assignments.
+eq_dir="$TMP/eq-test"
+mkdir -p "$eq_dir/found=1" "$eq_dir/a=b"
+printf -- '---\ntracker: eq-tracker\n---\n\n## Tracker: eq\n\neq body\n' >"$eq_dir/found=1/DEV_PROCESS.md"
+printf -- '---\ntracker: ab-tracker\n---\n\n## Tracker: ab\n\n## Models\n\n### eq-h\n\n| Role | Model | Effort | Backend |\n| --- | --- | --- | --- |\n| low | eq-model | | |\n' >"$eq_dir/a=b/DEV_PROCESS.md"
+decoy_stdin=$'## Models\n\n### decoy\n\n| Role | Model | Effort | Backend |\n| --- | --- | --- | --- |\n| low | decoy-model | | |\n'
+check "relative --repo with = works for get" \
+  "$(cd "$eq_dir" && HOME="$empty_home" "$DP" get tracker --repo found=1)" "eq-tracker"
+check "relative --repo with = works for show" \
+  "$(cd "$eq_dir" && HOME="$empty_home" "$DP" show tracker --repo found=1)" "$(printf '## Tracker: eq\n\neq body')"
+check "relative --repo with = works for show --without models" \
+  "$(cd "$eq_dir" && HOME="$empty_home" "$DP" show --without models --repo a=b <<< "$decoy_stdin" | grep -c -e '## Tracker: ab' -e 'eq-model')" "1"
+check "relative --repo found=1 without ## Models does not inject found=1 in awk" \
+  "$(cd "$eq_dir" && HOME="$models_home" "$DP" models-path --repo found=1 <<< "$decoy_stdin")" "$models_home/.claude/DEV_PROCESS.md"
+check "relative --repo found=1 models ignores stdin decoy" \
+  "$(cd "$eq_dir" && HOME="$models_home" "$DP" models --repo found=1 <<< "$decoy_stdin" | grep -c -e '### machine-h' -e 'decoy')" "1"
+HOME="$models_home" bash -c 'cd "$1" && "$2" model decoy low --repo found=1' _ "$eq_dir" "$DP" <<<"$decoy_stdin" >/dev/null 2>&1
+check "relative --repo found=1 model ignores stdin decoy" "$?" "1"
+check "relative --repo a=b works for models-path" \
+  "$(cd "$eq_dir" && HOME="$models_home" "$DP" models-path --repo a=b <<< "$decoy_stdin")" "a=b/DEV_PROCESS.md"
+check "relative --repo a=b works for models" \
+  "$(cd "$eq_dir" && HOME="$models_home" "$DP" models --repo a=b <<< "$decoy_stdin" | grep -c -e '### eq-h' -e 'decoy')" "1"
+check "relative --repo a=b works for model" \
+  "$(cd "$eq_dir" && HOME="$models_home" "$DP" model eq-h low --repo a=b <<< "$decoy_stdin")" \
+  "$(printf 'model=eq-model\neffort=\nbackend=eq-h')"
+
+# Headings with suffix chars (Models2, Models-legacy) do not match models, while show keeps prefix match.
+suffix_repo="$TMP/suffix-repo"
+mkdir -p "$suffix_repo"
+cat >"$suffix_repo/DEV_PROCESS.md" <<'MD'
+---
+tracker: none
+---
+
+## Models2
+
+suffix digits body
+
+## Models-legacy
+
+suffix hyphen body
+
+## Repository-specific constraints
+
+repo constraints body
+MD
+check "models-path ignores ## Models2 and ## Models-legacy" \
+  "$(HOME="$models_home" "$DP" models-path --repo "$suffix_repo")" "$models_home/.claude/DEV_PROCESS.md"
+out="$(HOME="$models_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$suffix_repo" "$HOOK" process </dev/null)"
+check "process hook keeps ## Models2 and ## Models-legacy" \
+  "$(grep -c -e '^## Models2$' -e '^## Models-legacy$' <<<"$out")" "2"
+check "show repository still matches ## Repository-specific constraints" \
+  "$(HOME="$empty_home" "$DP" show repository --repo "$suffix_repo" | head -1)" "## Repository-specific constraints"
+
+# Tilde fences, 4-backtick fences wrapping 3-backtick blocks, and fenced ## Models before unfenced ## Models.
+tilde_repo="$TMP/tilde-repo"
+quad_repo="$TMP/quad-repo"
+preceded_repo="$TMP/preceded-repo"
+mkdir -p "$tilde_repo" "$quad_repo" "$preceded_repo"
+cat >"$tilde_repo/DEV_PROCESS.md" <<'MD'
+---
+tracker: none
+---
+
+## Tracker: none
+
+~~~markdown
+## Models
+
+### tilde-ignored
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| low | tilde-model | | |
+~~~
+MD
+cat >"$quad_repo/DEV_PROCESS.md" <<'MD'
+---
+tracker: none
+---
+
+## Tracker: none
+
+````markdown
+```markdown
+## Models
+```
+## Models
+
+### quad-ignored
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| low | quad-model | | |
+````
+MD
+cat >"$preceded_repo/DEV_PROCESS.md" <<'MD'
+---
+tracker: none
+---
+
+## Tracker: none
+
+~~~markdown
+## Models
+
+### fake
+~~~
+
+## Models
+
+### real
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| low | real-model | | |
+MD
+check "tilde-fenced ## Models ignored by models-path" \
+  "$(HOME="$models_home" "$DP" models-path --repo "$tilde_repo")" "$models_home/.claude/DEV_PROCESS.md"
+check "tilde-fenced ## Models ignored by models" \
+  "$(HOME="$models_home" "$DP" models --repo "$tilde_repo" | grep -c 'tilde-ignored')" "0"
+HOME="$models_home" "$DP" model tilde-ignored low --repo "$tilde_repo" >/dev/null 2>&1
+check "tilde-fenced ## Models ignored by model" "$?" "1"
+check "tilde-fenced ## Models preserved by process hook" \
+  "$(HOME="$models_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$tilde_repo" "$HOOK" process </dev/null | grep -c '^### tilde-ignored$')" "1"
+check "4-backtick fence wrapping 3-backtick ignores ## Models in models-path" \
+  "$(HOME="$models_home" "$DP" models-path --repo "$quad_repo")" "$models_home/.claude/DEV_PROCESS.md"
+check "4-backtick fence wrapping 3-backtick ignored by models" \
+  "$(HOME="$models_home" "$DP" models --repo "$quad_repo" | grep -c 'quad-ignored')" "0"
+HOME="$models_home" "$DP" model quad-ignored low --repo "$quad_repo" >/dev/null 2>&1
+check "4-backtick fence wrapping 3-backtick ignored by model" "$?" "1"
+check "4-backtick fence wrapping 3-backtick preserved by process hook" \
+  "$(HOME="$models_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$quad_repo" "$HOOK" process </dev/null | grep -c '^### quad-ignored$')" "1"
+check "models omits fenced ## Models appearing before unfenced ## Models" \
+  "$(HOME="$empty_home" "$DP" models --repo "$preceded_repo" | grep -c -e '### real' -e '### fake')" "1"
+check "machine tier model lookup returns machine-model and machine-high rows" \
+  "$(HOME="$models_home" "$DP" model machine-h low --repo "$bare")|$(HOME="$models_home" "$DP" model machine-h high --repo "$bare")" \
+  "$(printf 'model=machine-model\neffort=medium\nbackend=machine-h|model=machine-high\neffort=\nbackend=pi')"
 linked_models="$TMP/linked-models"
 mkdir -p "$linked_models"
 cp "$models_repo/DEV_PROCESS.md" "$TMP/outside-models.md"

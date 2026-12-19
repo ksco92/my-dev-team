@@ -20,13 +20,14 @@ The optional `## Models` section inherits independently at section level: if the
 4. The plugin default, `${CLAUDE_PLUGIN_ROOT}/context/dev-process.default.md`.
 
 `${CLAUDE_PLUGIN_ROOT}/bin/dev-process path` prints the file tiers 2 to 4 resolve to,
-`show [<section>]` prints it or one section, `get <key>` prints one frontmatter value,
-`models [--harness <name>]` prints the resolved `## Models` section or one harness subsection,
-`models-path` prints the file supplying `## Models`, and `model <harness> <role>` prints
-`model=<val>`, `effort=<val>`, and `backend=<val>` for one role. Separate SessionStart hooks inject
-the resolved process file (with any `## Models` section stripped so other harnesses' rows do not
-leak into the prompt and `process` keeps its character budget) and `models --harness <name>` for the
-active harness. A blank file to copy is `${CLAUDE_PLUGIN_ROOT}/templates/DEV_PROCESS.md`.
+`show [<section>|--without <section>]` prints it, one section, or the file minus one section,
+`get <key>` prints one frontmatter value, `models [--harness <name>]` prints the resolved
+`## Models` section or one harness subsection, `models-path` prints the file supplying `## Models`,
+and `model <harness> <role>` prints `model=<val>`, `effort=<val>`, and `backend=<val>` for one role.
+Separate SessionStart hooks inject the resolved process file (with any unfenced `## Models` section
+stripped so other harnesses' rows do not leak into the prompt and `process` keeps its character
+budget) and `models --harness <name>` for the active harness. A blank file to copy is
+`${CLAUDE_PLUGIN_ROOT}/templates/DEV_PROCESS.md`.
 
 ## Format
 
@@ -184,11 +185,8 @@ mode off.
 
 ## Models
 
-Optional. When a repository's `DEV_PROCESS.md` omits an unfenced `## Models` section, resolution
-falls back to `~/.claude/DEV_PROCESS.md`, then
-`${CLAUDE_PLUGIN_ROOT}/context/dev-process.default.md` (a symlinked repository file is still
-ignored). The first file with an unfenced `## Models` section wins whole; harnesses do not merge
-across tiers.
+Optional; the first file with an unfenced `## Models` section wins whole, with no harness merging
+across tiers (see Resolution).
 
 Each harness has a `### <harness>` subsection (for example `claude-code`, `antigravity`, `pi`,
 `codex`, or a custom name), matched case-insensitively, containing a 4-column Markdown table
@@ -197,8 +195,8 @@ Each harness has a `### <harness>` subsection (for example `claude-code`, `antig
 Canonical roles (matched case-insensitively): `orchestrator`, `trivial`, `low`, `medium`, `high`,
 `standard-gates`, `top-gates`, and `cold-reader`.
 
-| Column    | Rule                                                                                                                   |
-| --------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `Model`   | Required non-empty harness alias, provider/model id, or `inherit`                                                      |
-| `Effort`  | Optional reasoning effort (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) or blank for the harness default |
-| `Backend` | Optional; defaults to the normalized lowercase active harness when blank. Cross-harness delegation runs only when set  |
+| Column    | Rule                                                                                                                                                  |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Model`   | Required non-empty harness alias, provider/model id, or `inherit`                                                                                     |
+| `Effort`  | Optional reasoning effort (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) or blank for the harness default                                |
+| `Backend` | Optional; defaults to the normalized lowercase active harness when blank. Cross-harness delegation runs only when it explicitly names another harness |

@@ -29,12 +29,7 @@ case "${1:-}" in
     read_repo
     header="# Development process"
     if path="$("$root/bin/dev-process" path "${repo_args[@]+"${repo_args[@]}"}" 2>&1)" \
-      && process="$("$root/bin/dev-process" show "${repo_args[@]+"${repo_args[@]}"}" 2>&1)"; then
-      process="$(awk '
-        /^```/ { fence = !fence; if (!skip) print; next }
-        !fence && /^## / { w = tolower($2); sub(/[^a-z].*/, "", w); skip = (w == "models") }
-        !skip { print }
-      ' <<<"$process")"
+      && process="$("$root/bin/dev-process" show --without models "${repo_args[@]+"${repo_args[@]}"}" 2>&1)"; then
       header="# Development process (resolved from $path)"
       source="\`$(printf '%q' "$root/bin/dev-process") show [<section>]${repo:+ --repo $(printf '%q' "$repo")}\`"
       out="$(block "$header" <<<"$process")"
@@ -62,13 +57,12 @@ case "${1:-}" in
       read_repo
       if path="$("$root/bin/dev-process" models-path "${repo_args[@]+"${repo_args[@]}"}" 2>&1)" \
         && models="$("$root/bin/dev-process" models "${harness_args[@]+"${harness_args[@]}"}" "${repo_args[@]+"${repo_args[@]}"}" 2>&1)"; then
+        source="\`$(printf '%q' "$root/bin/dev-process") models${harness:+ --harness $(printf '%q' "$harness")}${repo:+ --repo $(printf '%q' "$repo")}\`"
         if [[ -n "$harness" ]]; then
           header="# Model routing (active harness: $harness, resolved from $path)"
-          source="\`$(printf '%q' "$root/bin/dev-process") models --harness $(printf '%q' "$harness")${repo:+ --repo $(printf '%q' "$repo")}\`"
           models="$(printf "Stay strictly inside \`%s\`; only invoke another harness when a row's \`Backend\` explicitly names it.\n\n%s" "$harness" "$models")"
         else
           header="# Model routing (resolved from $path)"
-          source="\`$(printf '%q' "$root/bin/dev-process") models${repo:+ --repo $(printf '%q' "$repo")}\`"
         fi
         out="$(block "$header" <<<"$models")"
       else
