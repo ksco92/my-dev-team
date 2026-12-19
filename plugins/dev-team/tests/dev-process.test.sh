@@ -172,6 +172,7 @@ tracker: none
 
 | Role | Model | Effort | Backend |
 | :---: | :---: | :---: | :---: |
+| :--- | :---: | ---: | --- |
 | low | repo-model | high | |
 | medium | repo-med | | pi |
 | short | two-col |
@@ -381,7 +382,7 @@ check "models omits fenced ## Models appearing before unfenced one" "$(grep -c '
 
 # Fence edge cases, CRLF normalization, fenced pipe rows, trailing spaces, and duplicate roles.
 parser_dir="$TMP/parser-cases"
-mkdir -p "$parser_dir/inline-span" "$parser_dir/tilde-in-bt" "$parser_dir/info-close" "$parser_dir/indented-fence" "$parser_dir/crlf" "$parser_dir/role-edge"
+mkdir -p "$parser_dir/inline-span" "$parser_dir/tilde-in-bt" "$parser_dir/info-close" "$parser_dir/indented-fence" "$parser_dir/crlf" "$parser_dir/role-edge" "$parser_dir/tilde-bt-info" "$parser_dir/models2-then-real" "$parser_dir/three-space-fence"
 cat >"$parser_dir/inline-span/DEV_PROCESS.md" <<'MD'
 ---
 tracker: none
@@ -431,24 +432,31 @@ tracker: none
 | --- | --- | --- | --- |
 | low | ind-model | | |
 MD
-printf -- '---\r\ntracker: crlf\r\n---\r\n\r\n## Tracker: crlf\r\n\r\nbody\r\n\r\n## Models\r\n\r\n### crlf-h   \r\n\r\n| Role | Model | Effort | Backend |\r\n| --- | --- | --- | --- |\r\n| low | crlf-model | high | pi |\r\n' >"$parser_dir/crlf/DEV_PROCESS.md"
-cat >"$parser_dir/role-edge/DEV_PROCESS.md" <<'MD'
+printf -- '---\r\ntracker: crlf\r\n---\r\n\r\n## Tracker: crlf\r\n\r\n%smarkdown\r\ninside\r\n%s\r\n\r\n## Models\r\n\r\n### crlf-h   \r\n\r\n| Role | Model | Effort | Backend |\r\n| --- | --- | --- | --- |\r\n| low | crlf-model | high | pi |\r\n' "$fence" "$fence" >"$parser_dir/crlf/DEV_PROCESS.md"
+printf -- '---\ntracker: none\n---\n\n## Models\n\n### edge-h   \n\n| Role | Model | Effort | Backend |\n| --- | --- | --- | --- |\n| solo\n%smarkdown\n| low | fenced-model | | |\n%s\n| low | first-model | low | |\n| low | second-model | high | pi |\n' "$fence" "$fence" >"$parser_dir/role-edge/DEV_PROCESS.md"
+printf -- '---\ntracker: none\n---\n\n~~~%sinfo%s\n## Models\n### fake\n| Role | Model | Effort | Backend |\n| --- | --- | --- | --- |\n| low | fake-m | | |\n~~~\n' "\`" "\`" >"$parser_dir/tilde-bt-info/DEV_PROCESS.md"
+cat >"$parser_dir/models2-then-real/DEV_PROCESS.md" <<'MD'
 ---
 tracker: none
 ---
 
-## Models
+## Models2
 
-### edge-h   
+### fake-h
 
 | Role | Model | Effort | Backend |
 | --- | --- | --- | --- |
-```markdown
-| low | fenced-model | | |
-```
-| low | first-model | low | |
-| low | second-model | high | pi |
+| low | fake-m | | |
+
+## Models
+
+### real-h
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| low | real-m | | |
 MD
+printf -- '---\ntracker: none\n---\n\n   %smd\nfake\n%s\n\n## Models\n\n### ts-h\n\n| Role | Model | Effort | Backend |\n| --- | --- | --- | --- |\n| low | ts-m | | |\n' "$fence" "$fence" >"$parser_dir/three-space-fence/DEV_PROCESS.md"
 check "inline backtick span starting a line does not open a fence for models-path" \
   "$(HOME="$models_home" "$DP" models-path --repo "$parser_dir/inline-span")" "$parser_dir/inline-span/DEV_PROCESS.md"
 check "inline backtick span starting a line allows model lookup" \
@@ -456,12 +464,23 @@ check "inline backtick span starting a line allows model lookup" \
   "$(printf 'model=span-model\neffort=\nbackend=span-h')"
 check "tilde line inside backtick fence does not close fence" \
   "$(HOME="$models_home" "$DP" models-path --repo "$parser_dir/tilde-in-bt")" "$models_home/.claude/DEV_PROCESS.md"
+check "tilde opening fence allows backtick in info string" \
+  "$(HOME="$models_home" "$DP" models-path --repo "$parser_dir/tilde-bt-info")" "$models_home/.claude/DEV_PROCESS.md"
 check "backtick line with info string does not close fence" \
   "$(HOME="$models_home" "$DP" models-path --repo "$parser_dir/info-close")" "$models_home/.claude/DEV_PROCESS.md"
+check "3-space-indented opening fence closes before ## Models" \
+  "$(HOME="$models_home" "$DP" models-path --repo "$parser_dir/three-space-fence")" "$parser_dir/three-space-fence/DEV_PROCESS.md"
 check "4-space-indented backticks do not open a fence" \
   "$(HOME="$models_home" "$DP" models-path --repo "$parser_dir/indented-fence")" "$parser_dir/indented-fence/DEV_PROCESS.md"
-check "CRLF show --without models strips ## Models" \
-  "$(HOME="$empty_home" "$DP" show --without models --repo "$parser_dir/crlf" | grep -c -e '^## Models' -e 'crlf-model')" "0"
+HOME="$empty_home" "$DP" models --harness fake-h --repo "$parser_dir/models2-then-real" >/dev/null 2>&1
+check "models --harness ignores ## Models2 preceding real ## Models" "$?" "1"
+check "CRLF models-path closes fenced block before ## Models" \
+  "$(HOME="$models_home" "$DP" models-path --repo "$parser_dir/crlf")" "$parser_dir/crlf/DEV_PROCESS.md"
+check "CRLF get trims CR from frontmatter value" \
+  "$(HOME="$empty_home" "$DP" get tracker --repo "$parser_dir/crlf")" "crlf"
+crlf_out="$(HOME="$empty_home" "$DP" show --without models --repo "$parser_dir/crlf")"
+check "CRLF show --without models strips ## Models" "$(grep -c -e '^## Models' -e 'crlf-model' <<<"$crlf_out")" "0"
+check "CRLF show --without models emits zero CR bytes" "$(printf '%s' "$crlf_out" | LC_ALL=C tr -cd '\r' | wc -c | tr -d ' ')" "0"
 check "CRLF models --harness returns heading without CR" \
   "$(HOME="$empty_home" "$DP" models --harness crlf-h --repo "$parser_dir/crlf" | head -1)" "### crlf-h   "
 check "CRLF model returns clean values without CR" \
@@ -470,6 +489,9 @@ check "CRLF model returns clean values without CR" \
 check "model ignores fenced pipe row, matches trailing spaces, and returns first duplicate role" \
   "$(HOME="$empty_home" "$DP" model edge-h low --repo "$parser_dir/role-edge")" \
   "$(printf 'model=first-model\neffort=low\nbackend=edge-h')"
+err="$(HOME="$empty_home" "$DP" model edge-h solo --repo "$parser_dir/role-edge" 2>&1 >/dev/null)"
+check "model ignores single-column pipe line" "$?" "1"
+check "model single-column pipe line message" "$err" "dev-process: no role 'solo' for harness 'edge-h' in $parser_dir/role-edge/DEV_PROCESS.md"
 check "machine tier model lookup returns machine-model and machine-high rows" \
   "$(HOME="$models_home" "$DP" model machine-h low --repo "$bare")|$(HOME="$models_home" "$DP" model machine-h high --repo "$bare")" \
   "$(printf 'model=machine-model\neffort=medium\nbackend=machine-h|model=machine-high\neffort=\nbackend=pi')"
@@ -511,6 +533,9 @@ check "model missing role message" "$err" "dev-process: no role 'role' for harne
 err="$(HOME="$models_home" "$DP" model custom_h-2 :---: --repo "$models_repo" 2>&1 >/dev/null)"
 check "model separator row is not matched as a role" "$?" "1"
 check "model separator row missing message" "$err" "dev-process: no role ':---:' for harness 'custom_h-2' in $models_repo/DEV_PROCESS.md"
+err="$(HOME="$models_home" "$DP" model custom_h-2 :--- --repo "$models_repo" 2>&1 >/dev/null)"
+check "model left-aligned separator row is not matched as a role" "$?" "1"
+check "model left-aligned separator row missing message" "$err" "dev-process: no role ':---' for harness 'custom_h-2' in $models_repo/DEV_PROCESS.md"
 err="$(HOME="$models_home" "$DP" model custom_h-2 blank --repo "$models_repo" 2>&1 >/dev/null)"
 check "model empty cell exits 1" "$?" "1"
 check "model empty cell message" "$err" "dev-process: empty model for harness 'custom_h-2' role 'blank' in $models_repo/DEV_PROCESS.md"
