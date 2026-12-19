@@ -1,0 +1,98 @@
+# Model Routing Examples
+
+Ready-to-copy `## Models` sections for `DEV_PROCESS.md` (either at the repository root or in
+`~/.claude/DEV_PROCESS.md`). Each subsection matches the active harness name case-insensitively and
+follows the contract in `plugins/dev-team/context/dev-process-contract.md`.
+
+By default, every row stays inside the active harness. Set `Backend` only when you explicitly want
+cross-harness delegation.
+
+## 1. Claude Code (alias-tiered)
+
+Uses Claude Code aliases only (`haiku`, `sonnet`, `opus`, `fable`), never versioned Claude IDs:
+
+```markdown
+## Models
+
+### claude-code
+
+<!-- prettier-ignore -->
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| orchestrator | fable | | |
+| trivial | haiku | | |
+| low | haiku | | |
+| medium | sonnet | | |
+| high | opus | | |
+| standard-gates | sonnet | | |
+| top-gates | opus | | |
+| cold-reader | fable | high | |
+```
+
+## 2. Pi mixed-model (stays on `pi`)
+
+Pairs a fast model for `trivial` and `low` slices with a stronger model for `medium`, `high`, and
+all review gates while keeping every role inside `pi`:
+
+```markdown
+## Models
+
+### pi
+
+<!-- prettier-ignore -->
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| orchestrator | neon | | |
+| trivial | litellm/kimi-k3 | | |
+| low | litellm/kimi-k3 | | |
+| medium | neon | | |
+| high | neon | | |
+| standard-gates | neon | | |
+| top-gates | neon | | |
+| cold-reader | neon | high | |
+```
+
+## 3. Pi single-model multi-effort (stays on `pi`)
+
+Uses one model across every role and differentiates tiers strictly by reasoning effort:
+
+```markdown
+## Models
+
+### pi
+
+<!-- prettier-ignore -->
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| orchestrator | neon | medium | |
+| trivial | neon | low | |
+| low | neon | low | |
+| medium | neon | medium | |
+| high | neon | high | |
+| standard-gates | neon | high | |
+| top-gates | neon | xhigh | |
+| cold-reader | neon | xhigh | |
+```
+
+## 4. Optional cross-harness opt-in (Pi implementer, Claude Code gates)
+
+Runs `trivial` locally on Pi and routes authoritative gates (and higher tiers, if desired) to
+`claude` explicitly via `Backend`:
+
+```markdown
+## Models
+
+### pi
+
+<!-- prettier-ignore -->
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| orchestrator | neon | | |
+| trivial | litellm/kimi-k3 | | |
+| low | sonnet | | claude |
+| medium | sonnet | | claude |
+| high | opus | | claude |
+| standard-gates | sonnet | | claude |
+| top-gates | opus | | claude |
+| cold-reader | neon | high | |
+```
