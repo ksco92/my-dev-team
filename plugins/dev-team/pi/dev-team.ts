@@ -31,7 +31,10 @@ const READ_ONLY_AGENTS: ReadonlySet<string> = new Set([...REVIEW_GATES_LIST, "co
 const BACKENDS = ["pi", "claude", "agy"] as const;
 type Backend = (typeof BACKENDS)[number];
 
-const CLAUDE_MODEL_ALIASES: ReadonlySet<string> = new Set(["sonnet", "opus", "fable"]);
+const CLAUDE_MODEL_ALIASES: ReadonlySet<string> = new Set(["haiku", "sonnet", "opus", "fable"]);
+const EFFORT_LEVELS_LIST = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+type EffortLevel = (typeof EFFORT_LEVELS_LIST)[number];
+const EFFORT_LEVELS: ReadonlySet<string> = new Set(EFFORT_LEVELS_LIST);
 const WRITE_TOOLS_CLAUDE: ReadonlySet<string> = new Set(["Edit", "MultiEdit", "Write"]);
 
 const PI_TOOL_MAP: Readonly<Record<string, readonly string[]>> = {
@@ -51,7 +54,7 @@ const MAX_AGENT_TIMEOUT_SECONDS = 3_600;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 
 const SELF_CHECK_BANNER =
-  '[SELF-CHECK ONLY — NON-AUTHORITATIVE: ran via local pi backend. Do NOT record in gate-ledger; re-run with backend="claude" or backend="agy" for authoritative merge-gate verdicts.]';
+  "[SELF-CHECK ONLY - NON-AUTHORITATIVE: Do NOT record in gate-ledger; re-run without selfCheck using a configured gate model/effort (or claude/agy backend) for authoritative merge-gate verdicts.]";
 
 const RUN_AGENT_SCHEMA = {
   type: "object",
@@ -79,7 +82,17 @@ const RUN_AGENT_SCHEMA = {
     },
     model: {
       type: "string",
-      description: 'Optional model override. For backend "claude", alias-only ("sonnet", "opus", "fable").',
+      description:
+        'Optional model override. For backend "claude", alias-only ("haiku", "sonnet", "opus", "fable"); "inherit" omits --model on "pi" and "agy".',
+    },
+    effort: {
+      type: "string",
+      enum: [...EFFORT_LEVELS_LIST],
+      description: 'Optional reasoning effort ("off", "minimal", "low", "medium", "high", "xhigh", "max").',
+    },
+    selfCheck: {
+      type: "boolean",
+      description: "When true on a review-gate agent, marks the run non-authoritative regardless of ## Models config.",
     },
     timeoutSeconds: {
       type: "number",
@@ -115,6 +128,8 @@ interface RunAgentParams {
   prompt?: unknown;
   cwd?: unknown;
   model?: unknown;
+  effort?: unknown;
+  selfCheck?: unknown;
   timeoutSeconds?: unknown;
 }
 
@@ -124,7 +139,15 @@ interface ValidatedRunAgentParams {
   prompt: string;
   workDir: string;
   model?: string;
+  effort?: EffortLevel;
+  selfCheck: boolean;
   timeoutSeconds: number;
+}
+
+interface ResolvedRoleModel {
+  model: string;
+  effort: string;
+  backend: string;
 }
 
 interface RunAgentDetails {
@@ -325,7 +348,7 @@ function validateRunAgentParams(rawParams: unknown, defaultCwd: string): Validat
   if (params.backend === undefined) {
     if (REVIEW_GATES.has(agent)) {
       throw new Error(
-        `run_agent: backend is required for review-gate agent "${agent}" (use "claude" or "agy" for authoritative verdicts, or "pi" for a non-authoritative self-check).`,
+        `run_agent: backend is required for review-gate agent "${agent}" (expected one of: ${BACKENDS.join(", ")}).`,
       );
     }
     backend = "pi";
@@ -363,12 +386,29 @@ function validateRunAgentParams(rawParams: unknown, defaultCwd: string): Validat
     model = trimmedModel;
   }
 
+  let effort: EffortLevel | undefined;
+  if (params.effort !== undefined) {
+    if (typeof params.effort !== "string" || !params.effort.trim()) {
+      throw new Error(`run_agent: effort must be one of: ${EFFORT_LEVELS_LIST.join(", ")}.`);
+    }
+    const trimmedEffort = params.effort.trim();
+    if (!EFFORT_LEVELS.has(trimmedEffort)) {
+      throw new Error(`run_agent: invalid effort "${trimmedEffort}". Expected one of: ${EFFORT_LEVELS_LIST.join(", ")}.`);
+    }
+    effort = trimmedEffort as EffortLevel;
+  }
+
+  if (params.selfCheck !== undefined && typeof params.selfCheck !== "boolean") {
+    throw new Error("run_agent: selfCheck must be a boolean when provided.");
+  }
+  const selfCheck = params.selfCheck ?? false;
+
   const timeoutSeconds = params.timeoutSeconds ?? DEFAULT_AGENT_TIMEOUT_SECONDS;
   if (typeof timeoutSeconds !== "number" || !Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0 || timeoutSeconds > MAX_AGENT_TIMEOUT_SECONDS) {
     throw new Error(`run_agent: timeoutSeconds must be a finite number > 0 and <= ${MAX_AGENT_TIMEOUT_SECONDS}.`);
   }
 
-  return { agent, backend, prompt: params.prompt.trim(), workDir, model, timeoutSeconds };
+  return { agent, backend, prompt: params.prompt.trim(), workDir, model, effort, selfCheck, timeoutSeconds };
 }
 
 function assembleAgentPrompt(pluginRoot: string, agentDef: AgentDefinition, prompt: string): string {
@@ -389,7 +429,7 @@ function buildClaudeInvocation(
   const resolvedModel = params.model ?? agentDef.model;
   if (!resolvedModel || !CLAUDE_MODEL_ALIASES.has(resolvedModel)) {
     throw new Error(
-      `run_agent (claude): model must be an alias ("sonnet", "opus", or "fable"), got "${resolvedModel ?? ""}".`,
+      `run_agent (claude): model must be an alias ("haiku", "sonnet", "opus", or "fable"), got "${resolvedModel ?? ""}".`,
     );
   }
   if (params.agent === "security-reviewer" && resolvedModel !== "opus") {
@@ -403,7 +443,13 @@ function buildClaudeInvocation(
     : agentDef.tools;
   return {
     binary: "claude",
-    args: ["-p", "--model", resolvedModel, ...(claudeTools.length > 0 ? ["--tools", claudeTools.join(",")] : [])],
+    args: [
+      "-p",
+      "--model",
+      resolvedModel,
+      ...(params.effort ? ["--effort", params.effort] : []),
+      ...(claudeTools.length > 0 ? ["--tools", claudeTools.join(",")] : []),
+    ],
     stdin: assembledPrompt,
   };
 }
@@ -416,6 +462,7 @@ function buildBackendInvocation(
   if (params.backend === "claude") {
     return buildClaudeInvocation(params, agentDef, assembledPrompt);
   }
+  const explicitModel = params.model && params.model !== "inherit" ? params.model : undefined;
   if (params.backend === "agy") {
     return {
       binary: "agy",
@@ -425,7 +472,8 @@ function buildBackendInvocation(
         "--disable-slash-commands",
         "--print-timeout",
         `${Math.ceil(params.timeoutSeconds)}s`,
-        ...(params.model ? ["--model", params.model] : []),
+        ...(explicitModel ? ["--model", explicitModel] : []),
+        ...(params.effort ? ["--effort", params.effort] : []),
         `--print=${assembledPrompt}`,
       ],
     };
@@ -443,12 +491,67 @@ function buildBackendInvocation(
       piTools.join(","),
       "--exclude-tools",
       "run_agent",
-      ...(params.model ? ["--model", params.model] : []),
+      ...(explicitModel ? ["--model", explicitModel] : []),
+      ...(params.effort ? ["--thinking", params.effort] : []),
       "--",
       "Follow the agent instructions and task provided on stdin.",
     ],
     stdin: assembledPrompt,
   };
+}
+
+function parseModelOutput(stdout: string): ResolvedRoleModel | undefined {
+  const fields = new Map<string, string>();
+  for (const rawLine of stdout.replace(/\r\n/g, "\n").split("\n")) {
+    if (!rawLine) continue;
+    const eq = rawLine.indexOf("=");
+    if (eq <= 0) return undefined;
+    const key = rawLine.slice(0, eq);
+    if (fields.has(key)) return undefined;
+    fields.set(key, rawLine.slice(eq + 1).trim());
+  }
+  const model = fields.get("model");
+  const effort = fields.get("effort");
+  const backend = fields.get("backend");
+  if (!model || effort === undefined || !backend) return undefined;
+  return { model, effort, backend };
+}
+
+async function resolveGateAuthoritative(
+  pluginRoot: string,
+  params: ValidatedRunAgentParams,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  if (!REVIEW_GATES.has(params.agent) || params.selfCheck) return false;
+  if (params.backend !== "pi") return true;
+
+  const devProcessPath = path.join(pluginRoot, "bin", "dev-process");
+  if (!isExecutableFile(devProcessPath)) return false;
+
+  const dpEnv: NodeJS.ProcessEnv = { ...process.env, CLAUDE_PLUGIN_ROOT: pluginRoot };
+  delete dpEnv.CLAUDE_PROJECT_DIR;
+  const roles =
+    params.agent === "security-reviewer" ? (["top-gates"] as const) : (["standard-gates", "top-gates"] as const);
+
+  for (const role of roles) {
+    const res = await runCommand(devProcessPath, ["model", "pi", role, "--repo", params.workDir], {
+      cwd: params.workDir,
+      env: dpEnv,
+      timeoutMs: HOOK_TIMEOUT_MS,
+      signal,
+    });
+    if (res.aborted) return false;
+    if (res.errorCode || res.timedOut || res.exitCode !== 0) continue;
+    const resolved = parseModelOutput(res.stdout);
+    if (!resolved || resolved.backend.toLowerCase() !== "pi") continue;
+    const modelMatches =
+      resolved.model === "inherit" ||
+      (params.model !== undefined && params.model !== "inherit" && params.model === resolved.model);
+    const resolvedEffort = resolved.effort.toLowerCase();
+    const effortMatches = !resolvedEffort || params.effort === resolvedEffort;
+    if (modelMatches && effortMatches) return true;
+  }
+  return false;
 }
 
 async function validateGateVerdict(
@@ -491,12 +594,13 @@ function formatRunAgentResult(
   params: ValidatedRunAgentParams,
   binary: string,
   res: CommandResult,
+  authoritative: boolean,
   verdict: VerdictResult | undefined,
 ): { content: [{ type: "text"; text: string }]; details: RunAgentDetails } {
   const exitCode = res.exitCode ?? 1;
   const isGate = REVIEW_GATES.has(params.agent);
   const banners: string[] = [];
-  if (isGate && params.backend === "pi") banners.push(SELF_CHECK_BANNER);
+  if (isGate && !authoritative) banners.push(SELF_CHECK_BANNER);
   if (verdict && !verdict.verdictValid) {
     banners.push(`[VERDICT GUARD FAILED: ${verdict.verdictError ?? "missing or invalid verdict block"}]`);
   }
@@ -514,7 +618,7 @@ function formatRunAgentResult(
   const details: RunAgentDetails = {
     agent: params.agent,
     backend: params.backend,
-    authoritative: params.backend !== "pi",
+    authoritative,
     exitCode,
     ...(verdict
       ? { verdictValid: verdict.verdictValid, ...(verdict.verdictError ? { verdictError: verdict.verdictError } : {}) }
@@ -546,10 +650,15 @@ async function loadSessionContext(
   const payload = JSON.stringify({ cwd });
   const spawnCwd = fs.existsSync(cwd) ? cwd : undefined;
 
+  const blocks: ReadonlyArray<readonly [string, string[]]> = [
+    ["policy", ["policy"]],
+    ["process", ["process"]],
+    ["models", ["models", "--harness", "pi"]],
+  ];
   const parts: string[] = [];
   let hadError = false;
-  for (const block of ["policy", "process"] as const) {
-    const res = await runCommand(scriptPath, [block], {
+  for (const [label, args] of blocks) {
+    const res = await runCommand(scriptPath, args, {
       cwd: spawnCwd,
       env: hookEnv,
       stdin: payload,
@@ -558,12 +667,12 @@ async function loadSessionContext(
     if (res.errorCode || res.timedOut || res.exitCode !== 0) {
       hadError = true;
       const detail = res.timedOut ? "timed out" : res.errorMessage || res.stderr.trim() || `exit ${res.exitCode}`;
-      notifyWarn(`dev-team: session-context (${block}) failed: ${detail}`);
+      notifyWarn(`dev-team: session-context (${label}) failed: ${detail}`);
       continue;
     }
     const text = res.stdout.trim();
     if (!text) continue;
-    parts.push(block === "policy" ? `Plugin root (\`\${CLAUDE_PLUGIN_ROOT}\`): \`${pluginRoot}\`\n\n${text}` : text);
+    parts.push(label === "policy" ? `Plugin root (\`\${CLAUDE_PLUGIN_ROOT}\`): \`${pluginRoot}\`\n\n${text}` : text);
   }
 
   const combined = parts.join("\n\n");
@@ -622,6 +731,13 @@ async function executeRunAgent(
   const agentDef = parseAgentFile(fs.readFileSync(agentPath, "utf8"), pluginRoot);
   const assembledPrompt = assembleAgentPrompt(pluginRoot, agentDef, params.prompt);
   const { binary, args, stdin } = buildBackendInvocation(params, agentDef, assembledPrompt);
+  if (signal?.aborted) {
+    throw new Error(`run_agent: aborted "${params.agent}" on backend "${params.backend}".`);
+  }
+  const authoritative = await resolveGateAuthoritative(pluginRoot, params, signal);
+  if (signal?.aborted) {
+    throw new Error(`run_agent: aborted "${params.agent}" on backend "${params.backend}".`);
+  }
   const childEnv: NodeJS.ProcessEnv = { ...process.env, CLAUDE_PLUGIN_ROOT: pluginRoot };
 
   const res = await runCommand(binary, args, {
@@ -654,7 +770,7 @@ async function executeRunAgent(
     REVIEW_GATES.has(params.agent) && (res.exitCode ?? 1) === 0
       ? await validateGateVerdict(params.agent, res.stdout, pluginRoot, params.workDir, childEnv)
       : undefined;
-  return formatRunAgentResult(params, binary, res, verdict);
+  return formatRunAgentResult(params, binary, res, authoritative, verdict);
 }
 
 export default function devTeamExtension(pi: ExtensionAPI, options?: ExtensionOptions): void {
