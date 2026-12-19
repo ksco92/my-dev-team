@@ -1,14 +1,18 @@
 # DEV_PROCESS.md contract
 
 A `DEV_PROCESS.md` states how tickets, changes, workspaces, and merges are done on one machine or in
-one repository. The skills and agents call the operations below by name; the resolved file supplies
-each command. Nothing in it changes how work is decomposed, which model implements a slice, or what
-a gate checks: that is `${CLAUDE_PLUGIN_ROOT}/context/policy.md`.
+one repository, and optionally sets per-harness model, effort, and cross-harness backend routing
+under `## Models`. The skills and agents call the operations below by name; the resolved file
+supplies each command. Nothing in it changes how work is decomposed, what each tier means, or what a
+gate checks: that is `${CLAUDE_PLUGIN_ROOT}/context/policy.md`.
 
 ## Resolution
 
-The first match wins, and the winning file is used whole; sections never merge across tiers. A
-symlinked `DEV_PROCESS.md` at the repository root is ignored.
+The first match wins, and the winning file is used whole; process sections never merge across tiers.
+The optional `## Models` section inherits independently at section level: if the repository's
+`DEV_PROCESS.md` omits an unfenced `## Models` section, resolve `## Models` from
+`~/.claude/DEV_PROCESS.md`, then `${CLAUDE_PLUGIN_ROOT}/context/dev-process.default.md`. A symlinked
+`DEV_PROCESS.md` at the repository root is ignored for both process and model resolution.
 
 1. An instruction given in the session.
 2. `DEV_PROCESS.md` at the repository root.
@@ -16,15 +20,21 @@ symlinked `DEV_PROCESS.md` at the repository root is ignored.
 4. The plugin default, `${CLAUDE_PLUGIN_ROOT}/context/dev-process.default.md`.
 
 `${CLAUDE_PLUGIN_ROOT}/bin/dev-process path` prints the file tiers 2 to 4 resolve to,
-`show [<section>]` prints it or one section, `get <key>` prints one frontmatter value. A
-SessionStart hook puts the resolved file in every session's context. A blank file to copy is
-`${CLAUDE_PLUGIN_ROOT}/templates/DEV_PROCESS.md`.
+`show [<section>|--without <section>]` prints it, one section (exits 1 when absent), or the file
+minus one section (exits 0 when absent), `get <key>` prints one frontmatter value,
+`models [--harness <name>]` prints the resolved `## Models` section or one harness subsection,
+`models-path` prints the file supplying `## Models`, and `model <harness> <role>` prints
+`model=<val>`, `effort=<val>`, and `backend=<val>` for one role. Separate SessionStart hooks inject
+the resolved process file (with any unfenced `## Models` section stripped so other harnesses' rows
+do not leak into the prompt and `process` keeps its character budget) and `models --harness <name>`
+for the active harness. A blank file to copy is `${CLAUDE_PLUGIN_ROOT}/templates/DEV_PROCESS.md`.
 
 ## Format
 
-YAML frontmatter with four required keys and one optional key, then eight `## ` sections in the
-order below. A heading starts with its section's first word (`## Tracker: Asana`,
-`## Code host: GitHub`), which is what `dev-process show <word>` matches.
+YAML frontmatter with four required keys and one optional key, then eight required `## ` sections in
+the order below, plus an optional `## Models` section. A heading starts with its section's first
+word (`## Tracker: Asana`, `## Code host: GitHub`), which `dev-process show <word>` matches by
+`[a-z]+` prefix; `show --without <word>` matches the full `[a-z0-9_-]+` word.
 
 | Key            | Values                                                                                             |
 | -------------- | -------------------------------------------------------------------------------------------------- |
@@ -173,3 +183,21 @@ mode off.
 | Operation   | Called by  | Inputs | The file states                                  |
 | ----------- | ---------- | ------ | ------------------------------------------------ |
 | Constraints | every role | none   | what this repository does differently, or "None" |
+
+## Models
+
+Optional; the first file with an unfenced `## Models` section wins whole, with no harness merging
+across tiers (see Resolution).
+
+Each harness has a `### <harness>` subsection (for example `claude-code`, `antigravity`, `pi`,
+`codex`, or a custom name), matched case-insensitively, containing a 4-column Markdown table
+`| Role | Model | Effort | Backend |`. Headings inside fenced code blocks are ignored.
+
+Canonical roles (matched case-insensitively): `orchestrator`, `trivial`, `low`, `medium`, `high`,
+`standard-gates`, `top-gates`, and `cold-reader`.
+
+| Column    | Rule                                                                                                                                                  |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Model`   | Required non-empty harness alias, provider/model id, or `inherit`                                                                                     |
+| `Effort`  | Optional reasoning effort (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) or blank for the harness default                                |
+| `Backend` | Optional; defaults to the normalized lowercase active harness when blank. Cross-harness delegation runs only when it explicitly names another harness |

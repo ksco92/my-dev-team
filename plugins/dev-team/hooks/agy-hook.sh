@@ -8,7 +8,7 @@
 # Usage:
 #   agy-hook.sh merge-gate
 #   agy-hook.sh attribution-guard
-#   agy-hook.sh session-context <policy|process>
+#   agy-hook.sh session-context <policy|process|models> [args...]
 set -uo pipefail
 
 ROOT="${PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -82,7 +82,7 @@ run_session_start() {
   local input translated text
   input="$(cat)"
   translated="$(jq -c '{cwd: ((.cwd | strings) // (.workspacePaths | arrays | .[0] | strings) // "")}' <<<"$input" 2>/dev/null || printf '{}')"
-  text="$("$script" "$block" <<<"$translated" 2>/dev/null || true)"
+  text="$("$script" "$@" <<<"$translated" 2>/dev/null || true)"
 
   if [[ "$block" == "policy" && -n "$text" ]]; then
     text="Plugin root (\`\${CLAUDE_PLUGIN_ROOT}\`): \`$ROOT\`
@@ -104,7 +104,7 @@ case "$target" in
     run_pre_tool_use "$target"
     ;;
   session-context)
-    run_session_start "${1:-}"
+    run_session_start "$@"
     ;;
   *)
     echo "agy-hook: unknown target '$target' (expected merge-gate|attribution-guard|session-context)" >&2

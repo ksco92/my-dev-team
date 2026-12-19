@@ -152,3 +152,47 @@ ledger, the hooks, or CI configuration inside a slice; deleting outside the work
 ## Repository-specific constraints
 
 None in the default. A repository states its own under this heading in its root `DEV_PROCESS.md`.
+
+## Models
+
+### claude-code
+
+<!-- prettier-ignore -->
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| orchestrator | fable | | |
+| trivial | haiku | | |
+| low | haiku | | |
+| medium | sonnet | | |
+| high | opus | | |
+| standard-gates | sonnet | | |
+| top-gates | opus | | |
+| cold-reader | fable | high | |
+
+### antigravity
+
+<!-- prettier-ignore -->
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| orchestrator | inherit | | |
+| trivial | flash_lite | | |
+| low | flash | | |
+| medium | pro | | |
+| high | inherit | | |
+| standard-gates | pro | | |
+| top-gates | inherit | | |
+| cold-reader | inherit | | |
+
+### pi
+
+<!-- prettier-ignore -->
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| orchestrator | inherit | | |
+| trivial | inherit | low | |
+| low | inherit | low | |
+| medium | inherit | medium | |
+| high | inherit | high | |
+| standard-gates | inherit | medium | |
+| top-gates | inherit | high | |
+| cold-reader | inherit | high | |

@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # dev-process — resolve and print the DEV_PROCESS.md that governs a repository.
 #
-#   dev-process path [--repo <dir>]              the resolved file
-#   dev-process show [<section>] [--repo <dir>]  the file, or one `## ` section by its first word
-#   dev-process get <key> [--repo <dir>]         one frontmatter value
+#   dev-process path [--repo <dir>]                                 the resolved file
+#   dev-process show [<section>|--without <section>] [--repo <dir>]  the file, one `## ` section ([a-z]+ prefix, exits 1 if absent), or minus one ([a-z0-9_-]+ word, exits 0)
+#   dev-process get <key> [--repo <dir>]                            one frontmatter value
+#   dev-process models [--harness <name>] [--repo <dir>]            the resolved `## Models` section, or one harness
+#   dev-process models-path [--repo <dir>]                          the file supplying `## Models`
+#   dev-process model <harness> <role> [--repo <dir>]               model, effort, and backend for one role
 #
 # Lookup: <repo>/DEV_PROCESS.md, then ~/.claude/DEV_PROCESS.md, then the plugin default. <repo> is
 # --repo, else $CLAUDE_PROJECT_DIR, else the cwd's git toplevel, else the cwd.
@@ -15,51 +18,195 @@ die() { echo "dev-process: $1" >&2; exit 1; }
 usage() { sed -n 's/^#   \(dev-process .*\)/\1/p' "$0" >&2; exit 1; }
 
 repo=""
+harness=""
+without=""
 args=()
 while (( $# )); do
   case "$1" in
     --repo) [[ $# -ge 2 && -d "$2" ]] || usage; repo="$2"; shift 2 ;;
+    --harness) [[ $# -ge 2 && -n "$2" ]] || usage; harness="$2"; shift 2 ;;
+    --without) [[ $# -ge 2 && -n "$2" ]] || usage; without="$2"; shift 2 ;;
     -*) usage ;;
     *) args+=("$1"); shift ;;
   esac
 done
 set -- "${args[@]+"${args[@]}"}"
 
-resolve() {
+read -r -d '' AWK_COMMON <<'AWK' || true
+function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+function fence_step(line,    s, ch, len) {
+  if (!match(line, /^ {0,3}(```+|~~~+)/)) return 0
+  s = substr(line, RSTART, RLENGTH)
+  sub(/^ +/, "", s)
+  ch = substr(s, 1, 1)
+  len = length(s)
+  if (!in_fence) {
+    if (ch == "`" && index(substr(line, RSTART + RLENGTH), "`") > 0) return 0
+    in_fence = 1; fence_ch = ch; fence_len = len; return 1
+  }
+  if (ch == fence_ch && len >= fence_len && substr(line, RSTART + RLENGTH) ~ /^[ \t]*$/) {
+    in_fence = 0; fence_ch = ""; fence_len = 0; return 1
+  }
+  return 0
+}
+function heading_word(raw, strict,    w) {
+  w = tolower(raw)
+  if (strict) sub(/[^a-z0-9_-].*/, "", w)
+  else sub(/[^a-z].*/, "", w)
+  return w
+}
+AWK
+
+CANDIDATES=()
+load_candidates() {
   local dir="${repo:-${CLAUDE_PROJECT_DIR:-}}" f
   [[ -n "$dir" ]] || dir="$(git rev-parse --show-toplevel 2>/dev/null)" || dir="$PWD"
+  CANDIDATES=()
   # A cloned repository could point a symlink anywhere, so the repo tier refuses one.
-  [[ -f "$dir/DEV_PROCESS.md" && ! -L "$dir/DEV_PROCESS.md" ]] && { printf '%s\n' "$dir/DEV_PROCESS.md"; return; }
+  [[ -f "$dir/DEV_PROCESS.md" && ! -L "$dir/DEV_PROCESS.md" ]] && CANDIDATES+=("$dir/DEV_PROCESS.md")
   for f in "$HOME/.claude/DEV_PROCESS.md" "$DEFAULT"; do
-    [[ -f "$f" ]] && { printf '%s\n' "$f"; return; }
+    [[ -f "$f" ]] && CANDIDATES+=("$f")
   done
-  die "no DEV_PROCESS.md found and the plugin default is missing at $DEFAULT"
+}
+
+resolve() {
+  load_candidates
+  (( ${#CANDIDATES[@]} > 0 )) || die "no DEV_PROCESS.md found and the plugin default is missing at $DEFAULT"
+  printf '%s\n' "${CANDIDATES[0]}"
+}
+
+awk_section() {
+  local file="$1" mode="$2" want="$3" strict="$4"
+  awk -v mode="$mode" -v want="$want" -v strict="$strict" "$AWK_COMMON"'
+    BEGIN { want = tolower(want); on = (mode == "exclude") }
+    {
+      sub(/\r$/, "")
+      if (!fence_step($0) && !in_fence && /^## /) {
+        hit = (heading_word($2, strict) == want)
+        if (hit) {
+          found = 1
+          if (mode == "exists") exit 0
+        }
+        on = (mode == "exclude") ? !hit : hit
+      }
+      if (mode != "exists" && on) print
+    }
+    END { exit (mode == "exclude") ? 0 : !found }
+  ' <"$file"
+}
+
+awk_model_query() {
+  local file="$1" want_h="$2" want_r="${3:-}"
+  awk -v want_h="$want_h" -v want_r="$want_r" "$AWK_COMMON"'
+    BEGIN { want_h = tolower(want_h); want_r = tolower(want_r) }
+    {
+      sub(/\r$/, "")
+      if (!fence_step($0) && !in_fence) {
+        if (/^## /) {
+          in_models = (heading_word($2, 1) == "models")
+          in_h = 0
+          if (want_r == "") on = 0
+          next
+        }
+        if (in_models && /^### /) {
+          h = trim(substr($0, 4))
+          in_h = (tolower(h) == want_h)
+          if (in_h) found_h = 1
+          if (want_r == "") on = in_h
+        }
+      }
+      if (want_r == "") {
+        if (on) print
+      } else if (!in_fence && in_h && /^[ \t]*\|/ && !found_r) {
+        n = split($0, c, "|")
+        if (n < 3) next
+        r = trim(c[2]); m = trim(c[3])
+        if (r ~ /^:?-{1,}:?$/ || (tolower(r) == "role" && tolower(m) == "model")) next
+        if (tolower(r) == want_r) {
+          found_r = 1
+          model = m
+          effort = (n >= 4) ? trim(c[4]) : ""
+          backend = (n >= 5) ? trim(c[5]) : ""
+          if (backend == "") backend = want_h
+        }
+      }
+    }
+    END {
+      if (!found_h) exit 10
+      if (want_r != "") {
+        if (!found_r) exit 11
+        if (model == "") exit 12
+        printf "model=%s\neffort=%s\nbackend=%s\n", model, effort, backend
+      }
+    }
+  ' <"$file"
+}
+
+resolve_models() {
+  local f
+  load_candidates
+  for f in "${CANDIDATES[@]+"${CANDIDATES[@]}"}"; do
+    awk_section "$f" exists models 1 && { printf '%s\n' "$f"; return; }
+  done
+  die "no '## Models' section found in any DEV_PROCESS.md tier"
 }
 
 case "${1:-}" in
   path)
-    (( $# == 1 )) || usage
+    (( $# == 1 )) && [[ -z "$harness" && -z "$without" ]] || usage
     resolve ;;
   show)
-    (( $# <= 2 )) || usage
+    if (( $# > 2 )) || [[ -n "$harness" ]] || { [[ -n "$without" ]] && (( $# == 2 )); }; then usage; fi
     file="$(resolve)"
-    [[ -n "${2:-}" ]] || { cat "$file"; exit 0; }
-    # A `## ` line inside a fenced block (a ticket template) is not a section heading.
-    awk -v want="$(tr '[:upper:]' '[:lower:]' <<<"$2")" '
-      /^```/ { fence = !fence }
-      !fence && /^## / { w = tolower($2); sub(/[^a-z].*/, "", w); on = (w == want); if (on) found = 1 }
-      on { print }
-      END { exit !found }
-    ' "$file" || die "no section '$2' in $file" ;;
+    if [[ -n "$without" ]]; then
+      awk_section "$file" exclude "$without" 1
+    elif [[ -n "${2:-}" ]]; then
+      awk_section "$file" include "$2" 0 || die "no section '$2' in $file"
+    else
+      cat <"$file"
+    fi ;;
   get)
-    (( $# == 2 )) || usage
+    (( $# == 2 )) && [[ -z "$harness" && -z "$without" ]] || usage
     file="$(resolve)"
     awk -v key="$2" '
+      { sub(/\r$/, "") }
       NR == 1 && $0 == "---" { fm = 1; next }
       $0 == "---" { exit }
       fm && index($0, key ":") == 1 { v = substr($0, length(key) + 2); gsub(/^[ \t]+|[ \t]+$/, "", v); print v; found = 1; exit }
       END { exit !found }
-    ' "$file" || die "no frontmatter key '$2' in $file" ;;
+    ' <"$file" || die "no frontmatter key '$2' in $file" ;;
+  models-path)
+    (( $# == 1 )) && [[ -z "$harness" && -z "$without" ]] || usage
+    resolve_models ;;
+  models)
+    (( $# == 1 )) && [[ -z "$without" ]] || usage
+    file="$(resolve_models)"
+    if [[ -z "$harness" ]]; then
+      awk_section "$file" include models 1
+    else
+      rc=0
+      awk_model_query "$file" "$harness" || rc=$?
+      case "$rc" in
+        0) ;;
+        10) die "no harness '$harness' in '## Models' of $file" ;;
+        *) die "failed to read harness '$harness' in $file" ;;
+      esac
+    fi ;;
+  model)
+    (( $# == 3 )) && [[ -z "$harness" && -z "$without" ]] || usage
+    target_h="$2"
+    target_r="$3"
+    [[ -n "$target_h" && -n "$target_r" ]] || usage
+    file="$(resolve_models)"
+    rc=0
+    awk_model_query "$file" "$target_h" "$target_r" || rc=$?
+    case "$rc" in
+      0) ;;
+      10) die "no harness '$target_h' in '## Models' of $file" ;;
+      11) die "no role '$target_r' for harness '$target_h' in $file" ;;
+      12) die "empty model for harness '$target_h' role '$target_r' in $file" ;;
+      *) die "failed to read model for harness '$target_h' role '$target_r' in $file" ;;
+    esac ;;
   *)
     usage ;;
 esac
