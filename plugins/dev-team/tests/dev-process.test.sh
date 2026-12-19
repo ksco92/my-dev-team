@@ -63,7 +63,7 @@ check "the hook neither prints nor names a symlinked repo file" "$(grep -c -e se
 
 # Arguments: each misuse exits 1 with the usage lines.
 usage_text="dev-process path [--repo <dir>]                                 the resolved file
-dev-process show [<section>|--without <section>] [--repo <dir>]  the file, one \`## \` section, or minus one
+dev-process show [<section>|--without <section>] [--repo <dir>]  the file, one \`## \` section ([a-z]+ prefix, exits 1 if absent), or minus one ([a-z0-9_-]+ word, exits 0)
 dev-process get <key> [--repo <dir>]                            one frontmatter value
 dev-process models [--harness <name>] [--repo <dir>]            the resolved \`## Models\` section, or one harness
 dev-process models-path [--repo <dir>]                          the file supplying \`## Models\`
@@ -171,7 +171,7 @@ tracker: none
 ### Custom_H-2
 
 | Role | Model | Effort | Backend |
-| --- | --- | --- | --- |
+| :---: | :---: | :---: | :---: |
 | low | repo-model | high | |
 | medium | repo-med | | pi |
 | short | two-col |
@@ -227,8 +227,9 @@ check "models-path picks repo tier when it has unfenced ## Models" \
   "$(HOME="$models_home" "$DP" models-path --repo "$models_repo")" "$models_repo/DEV_PROCESS.md"
 check "fenced ## Models in repo is ignored and falls back to machine tier" \
   "$(HOME="$models_home" "$DP" models-path --repo "$fenced_models_repo")" "$models_home/.claude/DEV_PROCESS.md"
-check "show --without models strips mid-file ## Models and stops at next heading" \
-  "$(HOME="$empty_home" "$DP" show --without models --repo "$mid_models_repo" | grep -c -e '^## Models$' -e 'haiku' -e '^## Code host: none$' -e 'leaked')" "2"
+out="$(HOME="$empty_home" "$DP" show --without models --repo "$mid_models_repo")"
+check "show --without models removes mid-file ## Models" "$(grep -c -e '^## Models$' -e 'haiku' <<<"$out")" "0"
+check "show --without models keeps sections after mid-file ## Models" "$(grep -c -e '^## Code host: none$' -e 'leaked' <<<"$out")" "2"
 check "show --without models leaves file without ## Models byte-identical" \
   "$(HOME="$empty_home" "$DP" show --without models --repo "$repo")" "$(cat "$repo/DEV_PROCESS.md")"
 check "mid-file models stops at next ## heading" \
@@ -248,18 +249,21 @@ check "relative --repo with = works for get" \
   "$(cd "$eq_dir" && HOME="$empty_home" "$DP" get tracker --repo found=1)" "eq-tracker"
 check "relative --repo with = works for show" \
   "$(cd "$eq_dir" && HOME="$empty_home" "$DP" show tracker --repo found=1)" "$(printf '## Tracker: eq\n\neq body')"
-check "relative --repo with = works for show --without models" \
-  "$(cd "$eq_dir" && HOME="$empty_home" "$DP" show --without models --repo a=b <<< "$decoy_stdin" | grep -c -e '## Tracker: ab' -e 'eq-model')" "1"
+out="$(cd "$eq_dir" && HOME="$empty_home" "$DP" show --without models --repo a=b <<< "$decoy_stdin")"
+check "relative --repo with = show --without models keeps tracker" "$(grep -c '^## Tracker: ab$' <<<"$out")" "1"
+check "relative --repo with = show --without models strips models" "$(grep -c 'eq-model' <<<"$out")" "0"
 check "relative --repo found=1 without ## Models does not inject found=1 in awk" \
   "$(cd "$eq_dir" && HOME="$models_home" "$DP" models-path --repo found=1 <<< "$decoy_stdin")" "$models_home/.claude/DEV_PROCESS.md"
-check "relative --repo found=1 models ignores stdin decoy" \
-  "$(cd "$eq_dir" && HOME="$models_home" "$DP" models --repo found=1 <<< "$decoy_stdin" | grep -c -e '### machine-h' -e 'decoy')" "1"
-HOME="$models_home" bash -c 'cd "$1" && "$2" model decoy low --repo found=1' _ "$eq_dir" "$DP" <<<"$decoy_stdin" >/dev/null 2>&1
+out="$(cd "$eq_dir" && HOME="$models_home" "$DP" models --repo found=1 <<< "$decoy_stdin")"
+check "relative --repo found=1 models prints machine harness" "$(grep -c '^### machine-h$' <<<"$out")" "1"
+check "relative --repo found=1 models ignores stdin decoy" "$(grep -c 'decoy' <<<"$out")" "0"
+(cd "$eq_dir" && HOME="$models_home" "$DP" model decoy low --repo found=1 <<<"$decoy_stdin" >/dev/null 2>&1)
 check "relative --repo found=1 model ignores stdin decoy" "$?" "1"
 check "relative --repo a=b works for models-path" \
   "$(cd "$eq_dir" && HOME="$models_home" "$DP" models-path --repo a=b <<< "$decoy_stdin")" "a=b/DEV_PROCESS.md"
-check "relative --repo a=b works for models" \
-  "$(cd "$eq_dir" && HOME="$models_home" "$DP" models --repo a=b <<< "$decoy_stdin" | grep -c -e '### eq-h' -e 'decoy')" "1"
+out="$(cd "$eq_dir" && HOME="$models_home" "$DP" models --repo a=b <<< "$decoy_stdin")"
+check "relative --repo a=b models prints repo harness" "$(grep -c '^### eq-h$' <<<"$out")" "1"
+check "relative --repo a=b models ignores stdin decoy" "$(grep -c 'decoy' <<<"$out")" "0"
 check "relative --repo a=b works for model" \
   "$(cd "$eq_dir" && HOME="$models_home" "$DP" model eq-h low --repo a=b <<< "$decoy_stdin")" \
   "$(printf 'model=eq-model\neffort=\nbackend=eq-h')"
@@ -371,8 +375,101 @@ HOME="$models_home" "$DP" model quad-ignored low --repo "$quad_repo" >/dev/null 
 check "4-backtick fence wrapping 3-backtick ignored by model" "$?" "1"
 check "4-backtick fence wrapping 3-backtick preserved by process hook" \
   "$(HOME="$models_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$quad_repo" "$HOOK" process </dev/null | grep -c '^### quad-ignored$')" "1"
-check "models omits fenced ## Models appearing before unfenced ## Models" \
-  "$(HOME="$empty_home" "$DP" models --repo "$preceded_repo" | grep -c -e '### real' -e '### fake')" "1"
+out="$(HOME="$empty_home" "$DP" models --repo "$preceded_repo")"
+check "models prints unfenced ## Models appearing after fenced one" "$(grep -c '^### real$' <<<"$out")" "1"
+check "models omits fenced ## Models appearing before unfenced one" "$(grep -c '### fake' <<<"$out")" "0"
+
+# Fence edge cases, CRLF normalization, fenced pipe rows, trailing spaces, and duplicate roles.
+parser_dir="$TMP/parser-cases"
+mkdir -p "$parser_dir/inline-span" "$parser_dir/tilde-in-bt" "$parser_dir/info-close" "$parser_dir/indented-fence" "$parser_dir/crlf" "$parser_dir/role-edge"
+cat >"$parser_dir/inline-span/DEV_PROCESS.md" <<'MD'
+---
+tracker: none
+---
+
+```code``` starts a line.
+
+## Models
+
+### span-h
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| low | span-model | | |
+MD
+cat >"$parser_dir/tilde-in-bt/DEV_PROCESS.md" <<'MD'
+---
+tracker: none
+---
+
+```markdown
+~~~
+## Models
+```
+MD
+cat >"$parser_dir/info-close/DEV_PROCESS.md" <<'MD'
+---
+tracker: none
+---
+
+```markdown
+```not-closing
+## Models
+```
+MD
+cat >"$parser_dir/indented-fence/DEV_PROCESS.md" <<'MD'
+---
+tracker: none
+---
+
+    ```
+## Models
+
+### ind-h
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| low | ind-model | | |
+MD
+printf -- '---\r\ntracker: crlf\r\n---\r\n\r\n## Tracker: crlf\r\n\r\nbody\r\n\r\n## Models\r\n\r\n### crlf-h   \r\n\r\n| Role | Model | Effort | Backend |\r\n| --- | --- | --- | --- |\r\n| low | crlf-model | high | pi |\r\n' >"$parser_dir/crlf/DEV_PROCESS.md"
+cat >"$parser_dir/role-edge/DEV_PROCESS.md" <<'MD'
+---
+tracker: none
+---
+
+## Models
+
+### edge-h   
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+```markdown
+| low | fenced-model | | |
+```
+| low | first-model | low | |
+| low | second-model | high | pi |
+MD
+check "inline backtick span starting a line does not open a fence for models-path" \
+  "$(HOME="$models_home" "$DP" models-path --repo "$parser_dir/inline-span")" "$parser_dir/inline-span/DEV_PROCESS.md"
+check "inline backtick span starting a line allows model lookup" \
+  "$(HOME="$models_home" "$DP" model span-h low --repo "$parser_dir/inline-span")" \
+  "$(printf 'model=span-model\neffort=\nbackend=span-h')"
+check "tilde line inside backtick fence does not close fence" \
+  "$(HOME="$models_home" "$DP" models-path --repo "$parser_dir/tilde-in-bt")" "$models_home/.claude/DEV_PROCESS.md"
+check "backtick line with info string does not close fence" \
+  "$(HOME="$models_home" "$DP" models-path --repo "$parser_dir/info-close")" "$models_home/.claude/DEV_PROCESS.md"
+check "4-space-indented backticks do not open a fence" \
+  "$(HOME="$models_home" "$DP" models-path --repo "$parser_dir/indented-fence")" "$parser_dir/indented-fence/DEV_PROCESS.md"
+check "CRLF show --without models strips ## Models" \
+  "$(HOME="$empty_home" "$DP" show --without models --repo "$parser_dir/crlf" | grep -c -e '^## Models' -e 'crlf-model')" "0"
+check "CRLF models --harness returns heading without CR" \
+  "$(HOME="$empty_home" "$DP" models --harness crlf-h --repo "$parser_dir/crlf" | head -1)" "### crlf-h   "
+check "CRLF model returns clean values without CR" \
+  "$(HOME="$empty_home" "$DP" model crlf-h low --repo "$parser_dir/crlf")" \
+  "$(printf 'model=crlf-model\neffort=high\nbackend=pi')"
+check "model ignores fenced pipe row, matches trailing spaces, and returns first duplicate role" \
+  "$(HOME="$empty_home" "$DP" model edge-h low --repo "$parser_dir/role-edge")" \
+  "$(printf 'model=first-model\neffort=low\nbackend=edge-h')"
 check "machine tier model lookup returns machine-model and machine-high rows" \
   "$(HOME="$models_home" "$DP" model machine-h low --repo "$bare")|$(HOME="$models_home" "$DP" model machine-h high --repo "$bare")" \
   "$(printf 'model=machine-model\neffort=medium\nbackend=machine-h|model=machine-high\neffort=\nbackend=pi')"
@@ -411,8 +508,9 @@ check "model missing harness message" "$err" "dev-process: no harness 'bogus' in
 err="$(HOME="$models_home" "$DP" model custom_h-2 role --repo "$models_repo" 2>&1 >/dev/null)"
 check "model header row is not matched as a role" "$?" "1"
 check "model missing role message" "$err" "dev-process: no role 'role' for harness 'custom_h-2' in $models_repo/DEV_PROCESS.md"
-err="$(HOME="$models_home" "$DP" model custom_h-2 --- --repo "$models_repo" 2>&1 >/dev/null)"
+err="$(HOME="$models_home" "$DP" model custom_h-2 :---: --repo "$models_repo" 2>&1 >/dev/null)"
 check "model separator row is not matched as a role" "$?" "1"
+check "model separator row missing message" "$err" "dev-process: no role ':---:' for harness 'custom_h-2' in $models_repo/DEV_PROCESS.md"
 err="$(HOME="$models_home" "$DP" model custom_h-2 blank --repo "$models_repo" 2>&1 >/dev/null)"
 check "model empty cell exits 1" "$?" "1"
 check "model empty cell message" "$err" "dev-process: empty model for harness 'custom_h-2' role 'blank' in $models_repo/DEV_PROCESS.md"

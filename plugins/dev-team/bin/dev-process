@@ -2,7 +2,7 @@
 # dev-process — resolve and print the DEV_PROCESS.md that governs a repository.
 #
 #   dev-process path [--repo <dir>]                                 the resolved file
-#   dev-process show [<section>|--without <section>] [--repo <dir>]  the file, one `## ` section, or minus one
+#   dev-process show [<section>|--without <section>] [--repo <dir>]  the file, one `## ` section ([a-z]+ prefix, exits 1 if absent), or minus one ([a-z0-9_-]+ word, exits 0)
 #   dev-process get <key> [--repo <dir>]                            one frontmatter value
 #   dev-process models [--harness <name>] [--repo <dir>]            the resolved `## Models` section, or one harness
 #   dev-process models-path [--repo <dir>]                          the file supplying `## Models`
@@ -40,7 +40,10 @@ function fence_step(line,    s, ch, len) {
   sub(/^ +/, "", s)
   ch = substr(s, 1, 1)
   len = length(s)
-  if (!in_fence) { in_fence = 1; fence_ch = ch; fence_len = len; return 1 }
+  if (!in_fence) {
+    if (ch == "`" && index(substr(line, RSTART + RLENGTH), "`") > 0) return 0
+    in_fence = 1; fence_ch = ch; fence_len = len; return 1
+  }
   if (ch == fence_ch && len >= fence_len && substr(line, RSTART + RLENGTH) ~ /^[ \t]*$/) {
     in_fence = 0; fence_ch = ""; fence_len = 0; return 1
   }
@@ -106,7 +109,7 @@ awk_model_query() {
           next
         }
         if (in_models && /^### /) {
-          h = $0; sub(/^###[ \t]+/, "", h); sub(/[ \t]+$/, "", h)
+          h = trim(substr($0, 4))
           in_h = (tolower(h) == want_h)
           if (in_h) found_h = 1
           if (want_r == "") on = in_h

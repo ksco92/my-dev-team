@@ -20,20 +20,21 @@ The optional `## Models` section inherits independently at section level: if the
 4. The plugin default, `${CLAUDE_PLUGIN_ROOT}/context/dev-process.default.md`.
 
 `${CLAUDE_PLUGIN_ROOT}/bin/dev-process path` prints the file tiers 2 to 4 resolve to,
-`show [<section>|--without <section>]` prints it, one section, or the file minus one section,
-`get <key>` prints one frontmatter value, `models [--harness <name>]` prints the resolved
-`## Models` section or one harness subsection, `models-path` prints the file supplying `## Models`,
-and `model <harness> <role>` prints `model=<val>`, `effort=<val>`, and `backend=<val>` for one role.
-Separate SessionStart hooks inject the resolved process file (with any unfenced `## Models` section
-stripped so other harnesses' rows do not leak into the prompt and `process` keeps its character
-budget) and `models --harness <name>` for the active harness. A blank file to copy is
-`${CLAUDE_PLUGIN_ROOT}/templates/DEV_PROCESS.md`.
+`show [<section>|--without <section>]` prints it, one section (exits 1 when absent), or the file
+minus one section (exits 0 when absent), `get <key>` prints one frontmatter value,
+`models [--harness <name>]` prints the resolved `## Models` section or one harness subsection,
+`models-path` prints the file supplying `## Models`, and `model <harness> <role>` prints
+`model=<val>`, `effort=<val>`, and `backend=<val>` for one role. Separate SessionStart hooks inject
+the resolved process file (with any unfenced `## Models` section stripped so other harnesses' rows
+do not leak into the prompt and `process` keeps its character budget) and `models --harness <name>`
+for the active harness. A blank file to copy is `${CLAUDE_PLUGIN_ROOT}/templates/DEV_PROCESS.md`.
 
 ## Format
 
 YAML frontmatter with four required keys and one optional key, then eight required `## ` sections in
 the order below, plus an optional `## Models` section. A heading starts with its section's first
-word (`## Tracker: Asana`, `## Code host: GitHub`), which is what `dev-process show <word>` matches.
+word (`## Tracker: Asana`, `## Code host: GitHub`), which `dev-process show <word>` matches by
+`[a-z]+` prefix; `show --without <word>` matches the full `[a-z0-9_-]+` word.
 
 | Key            | Values                                                                                             |
 | -------------- | -------------------------------------------------------------------------------------------------- |
