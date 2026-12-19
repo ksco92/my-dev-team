@@ -32,41 +32,40 @@ resolved `DEV_PROCESS.md`; the plugin default is tracker-less and merges a local
 Pipeline: `/tpm` intake → plan → slices tagged `trivial`/`low`/`medium`/`high` → matching
 implementer → PR → five review gates → fix-until-clean → merge. Procedure: `tpm`; policy: here.
 
-**Tiered delegation.** Difficulty sets spec depth and implementer tier:
+**Tiered delegation.** Difficulty sets spec depth and resolves `(Model, Effort, Backend)` from the
+active harness's `## Models` table (injected by `session-context.sh models --harness <name>`;
+inherits repo → `~/.claude/DEV_PROCESS.md` → `dev-process.default.md`). Stay in the active harness;
+cross only when `Backend` names another.
 
-- `trivial` → local Pi (`run_agent(backend="pi")`) on/via a local-AI host; else Sonnet (or queue
-  `difficulty:trivial` for a local runner). Needs a closed-world, zero-discovery ticket and two-step
-  local pre-flight: implementer passes tests, lint, and `preflight-scan --scope=diff`, commits
-  locally, and returns before pushing; TPM runs `run_agent(<gate>, backend="pi")` self-checks on
-  that commit and resumes the implementer to push and open the PR.
-- `low` → `implementer` on Sonnet (`model="sonnet"`), recipe issue (`low`/`medium` share Sonnet; tag
-  sets spec depth).
-- `medium` → `implementer` on Sonnet (`model="sonnet"`).
-- `high` → `implementer` on Opus (`model="opus"`, matching frontmatter).
-- Reviewer ≥ implementer; merge gates stay SOTA-only (`sonnet`/`opus` via Claude Code/Antigravity):
-  `oss-reviewer`, `readme-writer`, and (`trivial`/`low`/`medium` PRs) `code-health` and
-  `pr-reviewer` run on Sonnet; `pr-reviewer` on `high` or Opus PRs runs on Opus; `security-review`
-  is always Opus (never Sonnet, never Fable).
-- Auto-escalate on failure: `trivial` local Pi runs move to Sonnet on strike 1 (re-tagged to `low`;
-  see `tpm` 5.2), and any slice at Sonnet moves `Sonnet → Opus`. Misclassified difficulty is the
-  scheme's main risk; escalation is the valve.
-- Other subagents (explorers, planners) run on Opus.
+- `trivial` → `trivial` row; closed-world ticket. On a local/non-SOTA model distinct from the gate
+  tier, use two-step pre-flight: pass tests, lint, and `preflight-scan --scope=diff`, commit
+  locally, and return before pushing; TPM runs non-authoritative self-checks and resumes to push and
+  open the PR. Otherwise dispatch directly.
+- `low` → `implementer` at `low`, recipe issue (tag sets spec depth even on shared models).
+- `medium` → `implementer` at `medium`.
+- `high` → `implementer` at `high`.
+- Reviewer ≥ implementer. Gates use `standard-gates` (`oss-reviewer`, `readme-writer`,
+  `code-health`, `pr-reviewer` on `trivial`/`low`/`medium`) and `top-gates` (`pr-reviewer` on `high`
+  or top-tier PRs; `security-review` always, never downgraded).
+- Auto-escalate `trivial → low → medium → high` via each tier's row (model- or effort-tiered);
+  local/non-SOTA `trivial` moves to `low` on strike 1 (re-tagged; `tpm` 5.2). Misclassified
+  difficulty is the main risk; escalation is the valve.
+- Explorers/planners use `high`; `cold-reader` resolves `cold-reader`.
 
 **Model policy.**
 
-- The orchestrating session runs on Fable or Opus. Fable is never a subagent, except the `audit`
-  skill's cold reader, which reads and reports and is never a gate or an implementer.
-- Models are named by **alias only** (`sonnet`, `opus`, `fable`) in agent frontmatter, in the Agent
-  tool's per-call `model`, and in headless `claude -p --model`. An alias resolves to the newest
-  model in its line, so a model release changes nothing here; a versioned id anywhere in the process
-  is a defect.
-- Agent files carry the **top of their ladder** in frontmatter (`model: opus` for `implementer`,
-  `pr-reviewer`, `security-reviewer`; `model: sonnet` for the other gates; `model: fable` for
-  `cold-reader`); the orchestrator steps down per call (`model="sonnet"`). Do not pin models in
-  skill files, and never set `CLAUDE_CODE_SUBAGENT_MODEL` (process-global, overrides every per-call
-  choice).
-- Opus is both the top implementer tier and the top reviewer tier. Restricting a model from a role
-  is an owner decision recorded in this section, never in an agent file or a brief.
+- Main session uses `orchestrator`. On Claude Code, `fable` is a subagent only as `audit`'s
+  `cold-reader` (read-only, never a gate or implementer).
+- Alias harnesses (Claude Code: `haiku`, `sonnet`, `opus`, `fable`) use **aliases only** in
+  frontmatter, per-call `model`, and `claude -p --model`; versioned Claude ids are defects. Others
+  (Pi: `litellm/kimi-k3`) use provider/model ids or `inherit` plus optional `Effort` (`off`,
+  `minimal`, `low`, `medium`, `high`, `xhigh`, `max`).
+- Frontmatter carries Claude Code's top tier (`opus`: `implementer`, `pr-reviewer`,
+  `security-reviewer`; `sonnet`: other gates; `fable`: `cold-reader`); route per call from
+  `## Models`. Never pin models in skills or set `CLAUDE_CODE_SUBAGENT_MODEL`.
+- Record `gate-ledger` `<model>` as `<model>@<effort>` when set (else `<model>`), keeping reviewer
+  tiers auditable on shared models.
+- `high` and `top-gates` are top tiers. Model restrictions are owner decisions recorded here only.
 
 **Workspaces.** Where each implementation, fix round, and reviewer probe runs is stated in the
 workspace section of the resolved `DEV_PROCESS.md`; the plugin default is branch-in-place and
@@ -86,7 +85,8 @@ tracker-less.
   sufficient. Owner-only bypass: `~/.claude/gate-ledger/.bypass`.
 - Every finding from every gate is fixed, never waived; an item a gate lists as unreproduced
   (`reviewer-baseline.md`) is filed, not fixed. Tier-escalation first; the user only when a finding
-  survives three attempts at Opus, a gate returns BLOCKED, or two findings contradict.
+  survives three attempts at the top tier (`high`), a gate returns BLOCKED, or two findings
+  contradict.
 - A repo's own `CLAUDE.md` may disable auto-merge, change the merge method, or tighten the checks. A
   per-request "don't auto-merge" always wins.
 

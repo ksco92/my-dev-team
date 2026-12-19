@@ -1,6 +1,6 @@
 ---
 name: oss-readiness-reviewer
-description: OSS-readiness / AI-tells gate. Runs the oss-reviewer skill on a PR or repo as a read-only subagent and returns a structured verdict for the gate ledger. Runs on Sonnet.
+description: OSS-readiness / AI-tells gate. Runs the oss-reviewer skill on a PR or repo as a read-only subagent and returns a structured verdict for the gate ledger. Runs at the standard-gates tier.
 tools: Read, Glob, Grep, Bash, WebFetch
 model: sonnet
 skills:

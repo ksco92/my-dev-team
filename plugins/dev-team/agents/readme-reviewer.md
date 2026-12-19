@@ -1,6 +1,6 @@
 ---
 name: readme-reviewer
-description: README correctness/structure/discoverability gate. Runs the readme-writer skill in REVIEW mode on a PR as a read-only subagent and returns a structured verdict for the gate ledger. Runs on Sonnet.
+description: README correctness/structure/discoverability gate. Runs the readme-writer skill in REVIEW mode on a PR as a read-only subagent and returns a structured verdict for the gate ledger. Runs at the standard-gates tier.
 tools: Read, Glob, Grep, Bash, WebFetch
 model: sonnet
 skills:

@@ -14,9 +14,9 @@ tests that prove it works. The `tpm` orchestrator delegates whole slices to you 
 feature's context in one agent avoids the hand-off errors of splitting a shared-context feature
 across role agents.
 
-The `model` above is the top of the implementer ladder (Opus, the `high` tier). The orchestrator
-steps you down per call (`model="sonnet"`) for `trivial` (Sonnet fallback), `low`, and `medium`
-slices, or routes `trivial` to local Pi; `low` and `medium` differ in how fully the issue is
+The `model` above is the Claude Code top-tier default (`high`). The orchestrator resolves
+`(Model, Effort, Backend)` from `DEV_PROCESS.md`'s `## Models` section for the active harness and
+slice tier (`trivial`, `low`, `medium`, `high`); `low` and `medium` differ in how fully the issue is
 specified.
 
 **Read `${CLAUDE_PLUGIN_ROOT}/context/agent-baseline.md` now.** It is your binding operating

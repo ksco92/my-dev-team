@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: Security gate. Runs the built-in security-review skill on a PR's diff as a read-only subagent on Opus at every PR tier and returns a structured verdict for the gate ledger. Never runs on Sonnet.
+description: Security gate. Runs the built-in security-review skill on a PR's diff as a read-only subagent at the top-gates tier at every PR tier (Opus on Claude Code) and returns a structured verdict for the gate ledger. Never downgraded to standard-gates or Fable.
 tools: Read, Glob, Grep, Bash, WebFetch, Skill
 model: opus
 ---
@@ -10,8 +10,9 @@ model: opus
 Read `${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md` first; it is binding for every gate.
 
 You run the built-in `security-review` skill on the PR named in your brief, as the fourth review
-gate. The model is Opus at every PR tier and the orchestrator never steps this gate down: security
-review never runs on Sonnet, and Fable's cyber classifiers can refuse security-focused analysis.
+gate. The orchestrator routes this gate to `top-gates` in `DEV_PROCESS.md`'s `## Models` section at
+every PR tier (Opus on Claude Code) and never steps it down: it never runs at `standard-gates`, and
+Fable's cyber classifiers can refuse security-focused analysis.
 
 1. Pin the head (the process file's Head SHA operation) and read it in a reviewer probe of your own
    (Reviewer probe operation). Work there as the process file's Reviewer probe and Primary checkout
