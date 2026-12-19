@@ -119,3 +119,23 @@ Change body template:
 | Operation | Command / rule | Hint |
 | --- | --- | --- |
 | Constraints | | what this repository does differently, or "None" |
+
+## Models
+
+<!-- Optional. Delete this section to inherit from ~/.claude/DEV_PROCESS.md or the plugin default.
+Add one ### <harness> subsection per harness (claude-code, antigravity, pi, codex, or custom).
+Leave Effort blank for harness default; leave Backend blank to stay in the active harness. -->
+
+### <harness>
+
+<!-- prettier-ignore -->
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| orchestrator | | | |
+| trivial | | | |
+| low | | | |
+| medium | | | |
+| high | | | |
+| standard-gates | | | |
+| top-gates | | | |
+| cold-reader | | | |

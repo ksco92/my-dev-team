@@ -66,6 +66,11 @@ HOOKS_MANIFEST: dict[str, object] = {
                 "command": "./hooks/agy-hook.sh session-context process",
                 "timeout": 10,
             },
+            {
+                "type": "command",
+                "command": "./hooks/agy-hook.sh session-context models --harness antigravity",
+                "timeout": 10,
+            },
         ],
     },
 }

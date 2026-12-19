@@ -109,6 +109,10 @@ proc_out="$(jq -n --arg d "$repo" '{workspacePaths:[$d]}' | "$ADAPTER" session-c
 check "session-context process emits injectSteps systemMessage" \
   "$(jq -r '.injectSteps[0].systemMessage.systemMessage | contains("Development process")' <<<"$proc_out")" "true"
 
+mod_out="$(jq -n --arg d "$repo" '{workspacePaths:[$d]}' | "$ADAPTER" session-context models --harness antigravity)"
+check "session-context models forwards --harness antigravity" \
+  "$(jq -r '.injectSteps[0].systemMessage.systemMessage | contains("active harness: antigravity") and contains("flash_lite") and (contains("### claude-code") | not) and (contains("### pi") | not)' <<<"$mod_out")" "true"
+
 # --- install-agy tests ---
 target="$TMP/agy-plugins/dev-team"
 "$INSTALLER" --source "$PLUGIN" --target "$target" >/dev/null
@@ -123,8 +127,9 @@ check "plugin.json has matching version" "$(jq -r .version "$target/plugin.json"
 check "plugin.json drops Claude-only schema key" "$(jq 'has("$schema")' "$target/plugin.json")" "false"
 check "hooks.json wires PreToolUse on run_command" \
   "$(jq -r '.["dev-team-guards"].PreToolUse[0].matcher' "$target/hooks.json")" "run_command"
-check "hooks.json wires SessionStart policy and process" \
-  "$(jq '.["dev-team-guards"].SessionStart | length' "$target/hooks.json")" "2"
+check "hooks.json wires SessionStart policy, process, and models" \
+  "$(jq -r '.["dev-team-guards"].SessionStart | "\(length):\(.[2].command)"' "$target/hooks.json")" \
+  "3:./hooks/agy-hook.sh session-context models --harness antigravity"
 
 src_agent_count="$(find "$PLUGIN/agents" -maxdepth 1 -name '*.md' | wc -l | tr -d ' ')"
 dst_agent_count="$(find "$target/agents" -maxdepth 1 -name '*.md' | wc -l | tr -d ' ')"

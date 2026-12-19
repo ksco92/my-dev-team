@@ -7,6 +7,7 @@ PLUGIN="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(cd "$PLUGIN/../.." && pwd)"
 DP="$PLUGIN/bin/dev-process"
 DEFAULT="$PLUGIN/context/dev-process.default.md"
+HOOK="$PLUGIN/hooks/session-context.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -61,15 +62,33 @@ out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$link
 check "the hook neither prints nor names a symlinked repo file" "$(grep -c -e secret-target -e "$linked" -e outside.md <<<"$out")" "0"
 
 # Arguments: each misuse exits 1 with the usage lines.
-usage_text="dev-process path [--repo <dir>]              the resolved file
-dev-process show [<section>] [--repo <dir>]  the file, or one \`## \` section by its first word
-dev-process get <key> [--repo <dir>]         one frontmatter value"
-for argv in "path --repo $TMP/missing" "path --repo=$repo" "path --bogus" "show --bogus" "get --bogus" "path extra" "show tracker extra" "get tracker host" "get" "" "bogus"; do
+usage_text="dev-process path [--repo <dir>]                       the resolved file
+dev-process show [<section>] [--repo <dir>]           the file, or one \`## \` section by its first word
+dev-process get <key> [--repo <dir>]                  one frontmatter value
+dev-process models [--harness <name>] [--repo <dir>]  the resolved \`## Models\` section, or one harness
+dev-process models-path [--repo <dir>]                the file supplying \`## Models\`
+dev-process model <harness> <role> [--repo <dir>]     model, effort, and backend for one role"
+for argv in \
+  "path --repo $TMP/missing" "path --repo=$repo" "path --bogus" "show --bogus" "get --bogus" \
+  "path extra" "show tracker extra" "get tracker host" "get" "" "bogus" \
+  "path --harness claude-code" "show --harness claude-code" "get tracker --harness claude-code" \
+  "models-path --harness claude-code" "models-path extra" "models extra" "models --harness" \
+  "models --bogus" "model" "model claude-code" "model claude-code low extra" \
+  "model claude-code low --harness claude-code"; do
   read -ra words <<<"$argv"
   err="$(HOME="$empty_home" "$DP" "${words[@]+"${words[@]}"}" 2>&1 >/dev/null)"
   check "'dev-process $argv' exits 1" "$?" "1"
   check "'dev-process $argv' prints the usage" "$err" "$usage_text"
 done
+err="$(HOME="$empty_home" "$DP" models --harness "" 2>&1 >/dev/null)"
+check "empty --harness exits 1" "$?" "1"
+check "empty --harness prints usage" "$err" "$usage_text"
+err="$(HOME="$empty_home" "$DP" model "" low 2>&1 >/dev/null)"
+check "empty model harness exits 1" "$?" "1"
+check "empty model harness prints usage" "$err" "$usage_text"
+err="$(HOME="$empty_home" "$DP" model claude-code "" 2>&1 >/dev/null)"
+check "empty model role exits 1" "$?" "1"
+check "empty model role prints usage" "$err" "$usage_text"
 
 # Sections.
 fence='```'
@@ -106,8 +125,154 @@ err="$(HOME="$empty_home" "$DP" get bogus --repo "$repo" 2>&1 >/dev/null)"
 check "unknown key exits 1" "$?" "1"
 check "unknown key message" "$err" "dev-process: no frontmatter key 'bogus' in $repo/DEV_PROCESS.md"
 
+# Models resolution, inheritance, filtering, and role lookup.
+models_home="$TMP/models-home"
+models_repo="$TMP/models-repo"
+fenced_models_repo="$TMP/fenced-models-repo"
+mid_models_repo="$TMP/mid-models-repo"
+mkdir -p "$models_home/.claude" "$models_repo" "$fenced_models_repo" "$mid_models_repo"
+cat >"$models_home/.claude/DEV_PROCESS.md" <<'MD'
+---
+tracker: github
+---
+
+## Tracker: GitHub
+
+## Models
+
+### machine-h
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| low | machine-model | medium | |
+| high | machine-high | | pi |
+MD
+cat >"$models_repo/DEV_PROCESS.md" <<'MD'
+---
+tracker: none
+---
+
+## Models
+
+```markdown
+### fake-harness
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| low | fake | | |
+```
+
+### Custom_H-2
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| low | repo-model | high | |
+| medium | repo-med | | pi |
+| short | two-col |
+| blank | | | |
+MD
+cat >"$fenced_models_repo/DEV_PROCESS.md" <<'MD'
+---
+tracker: none
+---
+
+## Tracker: none
+
+```markdown
+## Models
+
+### ignored
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| low | ignored | | |
+```
+MD
+cat >"$mid_models_repo/DEV_PROCESS.md" <<'MD'
+---
+tracker: none
+---
+
+## Tracker: none
+
+tracker body
+
+## Models
+
+### claude-code
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| low | haiku | | |
+
+## Code host: none
+
+host body
+MD
+check "models-path falls back to machine tier when repo omits ## Models" \
+  "$(HOME="$models_home" "$DP" models-path --repo "$repo")" "$models_home/.claude/DEV_PROCESS.md"
+check "models-path falls back to default when repo and machine omit ## Models" \
+  "$(HOME="$machine_home" "$DP" models-path --repo "$repo")" "$DEFAULT"
+check "repo root DEV_PROCESS.md inherits default ## Models" \
+  "$(HOME="$empty_home" "$DP" models-path --repo "$REPO_ROOT")" "$DEFAULT"
+check "models-path picks repo tier when it has unfenced ## Models" \
+  "$(HOME="$models_home" "$DP" models-path --repo "$models_repo")" "$models_repo/DEV_PROCESS.md"
+check "fenced ## Models in repo is ignored and falls back to machine tier" \
+  "$(HOME="$models_home" "$DP" models-path --repo "$fenced_models_repo")" "$models_home/.claude/DEV_PROCESS.md"
+linked_models="$TMP/linked-models"
+mkdir -p "$linked_models"
+cp "$models_repo/DEV_PROCESS.md" "$TMP/outside-models.md"
+ln -s "$TMP/outside-models.md" "$linked_models/DEV_PROCESS.md"
+check "symlinked repo DEV_PROCESS.md is ignored for models-path" \
+  "$(HOME="$models_home" "$DP" models-path --repo "$linked_models")" "$models_home/.claude/DEV_PROCESS.md"
+out="$(HOME="$models_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$linked_models" "$HOOK" models --harness machine-h </dev/null)"
+check "models hook ignores symlinked repo file" "$(grep -c -e repo-model -e "$linked_models" -e outside-models.md <<<"$out")" "0"
+
+err="$(HOME="$models_home" "$DP" models --harness machine-h --repo "$models_repo" 2>&1 >/dev/null)"
+check "repo ## Models wins whole without merging machine harnesses" "$?" "1"
+check "missing harness error names repo file" "$err" "dev-process: no harness 'machine-h' in '## Models' of $models_repo/DEV_PROCESS.md"
+err="$(HOME="$models_home" "$DP" models --harness fake-harness --repo "$models_repo" 2>&1 >/dev/null)"
+check "fenced ### harness is ignored" "$?" "1"
+check "fenced harness error message" "$err" "dev-process: no harness 'fake-harness' in '## Models' of $models_repo/DEV_PROCESS.md"
+
+check "models --harness filters case-insensitively and handles hyphen/underscore/digit" \
+  "$(HOME="$models_home" "$DP" models --harness custom_h-2 --repo "$models_repo" | head -1)" "### Custom_H-2"
+check "models without --harness prints full ## Models section" \
+  "$(HOME="$models_home" "$DP" models --repo "$bare" | grep -c '^### machine-h$')" "1"
+check "model prints trimmed model, effort, and lowercased default backend" \
+  "$(HOME="$models_home" "$DP" model CUSTOM_H-2 LOW --repo "$models_repo")" \
+  "$(printf 'model=repo-model\neffort=high\nbackend=custom_h-2')"
+check "model preserves explicit backend and leaves blank effort empty" \
+  "$(HOME="$models_home" "$DP" model custom_h-2 medium --repo "$models_repo")" \
+  "$(printf 'model=repo-med\neffort=\nbackend=pi')"
+check "model handles 2-column row with blank effort and default backend" \
+  "$(HOME="$models_home" "$DP" model custom_h-2 short --repo "$models_repo")" \
+  "$(printf 'model=two-col\neffort=\nbackend=custom_h-2')"
+err="$(HOME="$models_home" "$DP" model bogus low --repo "$models_repo" 2>&1 >/dev/null)"
+check "model missing harness exits 1" "$?" "1"
+check "model missing harness message" "$err" "dev-process: no harness 'bogus' in '## Models' of $models_repo/DEV_PROCESS.md"
+err="$(HOME="$models_home" "$DP" model custom_h-2 role --repo "$models_repo" 2>&1 >/dev/null)"
+check "model header row is not matched as a role" "$?" "1"
+check "model missing role message" "$err" "dev-process: no role 'role' for harness 'custom_h-2' in $models_repo/DEV_PROCESS.md"
+err="$(HOME="$models_home" "$DP" model custom_h-2 --- --repo "$models_repo" 2>&1 >/dev/null)"
+check "model separator row is not matched as a role" "$?" "1"
+err="$(HOME="$models_home" "$DP" model custom_h-2 blank --repo "$models_repo" 2>&1 >/dev/null)"
+check "model empty cell exits 1" "$?" "1"
+check "model empty cell message" "$err" "dev-process: empty model for harness 'custom_h-2' role 'blank' in $models_repo/DEV_PROCESS.md"
+
+nomodels_plugin="$TMP/nomodels-plugin"
+mkdir -p "$nomodels_plugin/bin" "$nomodels_plugin/context"
+cp "$DP" "$nomodels_plugin/bin/dev-process"
+chmod +x "$nomodels_plugin/bin/dev-process"
+printf -- '---\ntracker: none\n---\n\n## Tracker: none\n' >"$nomodels_plugin/context/dev-process.default.md"
+err="$(HOME="$empty_home" "$nomodels_plugin/bin/dev-process" models-path --repo "$bare" 2>&1 >/dev/null)"
+check "models-path exits 1 when no tier has ## Models" "$?" "1"
+check "models-path missing message" "$err" "dev-process: no '## Models' section found in any DEV_PROCESS.md tier"
+err="$(HOME="$empty_home" "$nomodels_plugin/bin/dev-process" models --repo "$bare" 2>&1 >/dev/null)"
+check "models exits 1 when no tier has ## Models" "$?" "1"
+check "models missing message" "$err" "dev-process: no '## Models' section found in any DEV_PROCESS.md tier"
+
 # Hook: each block under the context limit, the plugin root expanded, exit 0 when resolution fails.
-HOOK="$PLUGIN/hooks/session-context.sh"
 # The root is padded to a fixed 120 characters so the limit checks do not depend on the temp dir.
 long_root="$TMP/$(printf '%*s' $((119 - ${#TMP})) '' | tr ' ' a)"
 check "long plugin root is 120 characters" "${#long_root}" "120"
@@ -144,6 +309,87 @@ check "hook reports a resolution failure in one line" "$out" "# Development proc
 out="$(CLAUDE_PLUGIN_ROOT="$broken" "$HOOK" policy </dev/null)"
 check "hook exits 0 when the policy is missing" "$?" "0"
 check "hook reports a missing policy in one line" "$out" "# Harness policy (dev-team plugin): not found at $broken/context/policy.md."
+
+# Hook: process strips ## Models while keeping other sections and fenced headings; models filters to active harness.
+out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$mid_models_repo" "$HOOK" process </dev/null)"
+check "process strips mid-file ## Models section" "$(grep -c -e '^## Models' -e 'haiku' <<<"$out")" "0"
+check "process keeps sections around stripped ## Models" "$(grep -c -e '^## Tracker: none$' -e '^## Code host: none$' <<<"$out")" "2"
+out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$fenced_models_repo" "$HOOK" process </dev/null)"
+check "process preserves fenced ## Models inside another section" "$(grep -c '^## Models$' <<<"$out")" "1"
+out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$bare" "$HOOK" process </dev/null)"
+check "default process block strips ## Models" "$(grep -c -e '^## Models$' -e 'flash_lite' <<<"$out")" "0"
+out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$long_root" CLAUDE_PROJECT_DIR="$bare" "$HOOK" models --harness claude-code </dev/null)"
+check "models block header names active harness and default file" \
+  "$(head -1 <<<"$out")" "# Model routing (active harness: claude-code, resolved from $long_root/context/dev-process.default.md)"
+check "models block includes stay-in-harness rule" \
+  "$(grep -cF "Stay strictly inside \`claude-code\`; only invoke another harness when a row's \`Backend\` explicitly names it." <<<"$out")" "1"
+check "models block filters out other harnesses" "$(grep -c -e '### antigravity' -e '### pi' -e 'flash_lite' <<<"$out")" "0"
+check "models block is inlined under a long plugin root" "$(grep -c '^Not inlined' <<<"$out")" "0"
+out="$(HOME="$models_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR='' "$HOOK" models --harness machine-h <<<"{\"cwd\":\"$repo\"}")"
+check "models block follows stdin cwd" "$(head -1 <<<"$out")" "# Model routing (active harness: machine-h, resolved from $models_home/.claude/DEV_PROCESS.md)"
+out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$bare" "$HOOK" models </dev/null)"
+check "models block without --harness prints full section" \
+  "$(head -1 <<<"$out"):$(grep -c -e '^### claude-code$' -e '^### antigravity$' -e '^### pi$' <<<"$out")" \
+  "# Model routing (resolved from $DEFAULT):3"
+out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$bare" "$HOOK" models --harness missing </dev/null)"
+check "models hook exits 0 when harness is missing" "$?" "0"
+check "models hook reports missing harness in one line" \
+  "$(grep -c '^# Model routing: resolution failed ' <<<"$out")" "1"
+out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$bare" "$HOOK" models --harness </dev/null)"
+check "models hook exits 0 on invalid args" "$?" "0"
+check "models hook reports invalid args in one line" \
+  "$out" "# Model routing: invalid arguments; expected 'models [--harness <name>]'."
+big_models="$TMP/big models"
+mkdir -p "$big_models"
+{ printf -- '---\ntracker: none\n---\n\n## Models\n\n### huge\n\n'; head -c 12000 /dev/zero | tr '\0' y; } >"$big_models/DEV_PROCESS.md"
+out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$spaced_root" CLAUDE_PROJECT_DIR="$big_models" "$HOOK" models --harness huge </dev/null)"
+check "oversized models section is replaced by a pointer" \
+  "$(grep -c '^Not inlined: .* Read it with `.*models --harness huge' <<<"$out")" "1"
+check "oversized models pointer quotes plugin root and repo" \
+  "$(grep -cF -- "$(printf '%q' "$spaced_root")/bin/dev-process models --harness huge --repo $(printf '%q' "$big_models")\`" <<<"$out")" "1"
+check "oversized models pointer fits the limit" "$(( ${#out} <= 10000 ))" "1"
+out="$(CLAUDE_PLUGIN_ROOT="$broken" CLAUDE_PROJECT_DIR="$repo" "$HOOK" models --harness claude-code </dev/null)"
+check "models hook exits 0 when dev-process fails" "$?" "0"
+check "models hook reports broken dev-process in one line" \
+  "$out" "# Model routing: resolution failed (boom); check the active harness table in DEV_PROCESS.md."
+check "Claude hooks.json wires 3 SessionStart entries including models --harness claude-code" \
+  "$(jq -r '.hooks.SessionStart[0].hooks | "\(length):\(.[2].command)"' "$PLUGIN/hooks/hooks.json")" \
+  "3:\"\${CLAUDE_PLUGIN_ROOT}/hooks/session-context.sh\" models --harness claude-code"
+
+# Default ## Models conformance across canonical roles and harnesses.
+expected_models="claude-code:orchestrator=fable,,claude-code
+claude-code:trivial=haiku,,claude-code
+claude-code:low=haiku,,claude-code
+claude-code:medium=sonnet,,claude-code
+claude-code:high=opus,,claude-code
+claude-code:standard-gates=sonnet,,claude-code
+claude-code:top-gates=opus,,claude-code
+claude-code:cold-reader=fable,high,claude-code
+antigravity:orchestrator=inherit,,antigravity
+antigravity:trivial=flash_lite,,antigravity
+antigravity:low=flash,,antigravity
+antigravity:medium=pro,,antigravity
+antigravity:high=inherit,,antigravity
+antigravity:standard-gates=pro,,antigravity
+antigravity:top-gates=inherit,,antigravity
+antigravity:cold-reader=inherit,,antigravity
+pi:orchestrator=inherit,,pi
+pi:trivial=inherit,low,pi
+pi:low=inherit,low,pi
+pi:medium=inherit,medium,pi
+pi:high=inherit,high,pi
+pi:standard-gates=inherit,medium,pi
+pi:top-gates=inherit,high,pi
+pi:cold-reader=inherit,high,pi"
+while IFS= read -r spec; do
+  h="${spec%%:*}"
+  rest="${spec#*:}"
+  r="${rest%%=*}"
+  vals="${rest#*=}"
+  IFS=, read -r exp_m exp_e exp_b <<<"$vals"
+  got="$(HOME="$empty_home" "$DP" model "$h" "$r" --repo "$bare")"
+  check "default model for $h/$r" "$got" "$(printf 'model=%s\neffort=%s\nbackend=%s' "$exp_m" "$exp_e" "$exp_b")"
+done <<<"$expected_models"
 
 # Every process file fits the hook limit, carries every Tracker, Code host, Experiment, and
 # Workspace operation of the contract (an Experiment section reading `Not allowed.` is exempt), and
