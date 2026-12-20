@@ -33,8 +33,9 @@ Two gaps exist in `plugins/dev-team/bin/preflight-scan`:
       optional flags such as `-S`) or shell (`sh`, `bash`, `zsh`, directly or via `env`), resolving
       its effective source extension to `.py` or `.sh` respectively.
 - [x] Pass the resolved effective extension into `_check_source_file` (instead of re-reading only
-      `Path(rel).suffix.lower()`) so Python- and shell-specific rules (`CH001`-`CH008`, `AI002`,
-      `AI007`, etc.) actually run on extensionless scripts.
+      `Path(rel).suffix.lower()`) so Python- and shell-specific rules (`CH001`-`CH007` with `CH001`
+      Python-only, `AI002`, `AI007`, etc.; `CH008` remains `.py`-only) actually run on extensionless
+      scripts.
 - [x] Do NOT misclassify non-script extensionless files (`LICENSE`, `NOTICE`, `Makefile`,
       `Dockerfile`, plain text) or files with unrecognized suffixes.
 - [x] Confirm `plugins/dev-team/bin/preflight-scan --scope=full` exits `0` on this repository after

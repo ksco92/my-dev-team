@@ -1475,6 +1475,50 @@ def _check_source_file(rel: str, text: str, lines: list[str], ext: str, findings
                 findings.append(Finding(rel, idx, "CH005", "INFO", "ponytail marker missing ', <upgrade trigger>'"))
 
 
+def _build_denylist_index(
+    rules: list[DenyRule],
+    nexts: list[dict[str, int]],
+    term_id: list[int],
+    depth: list[int],
+    sample: list[str],
+) -> DenyIndex:
+    """
+    Build Aho-Corasick failure and match links for denylist trie tables.
+
+    :param rules: compiled denylist rules indexed by rule ID.
+    :param nexts: trie transition maps indexed by state.
+    :param term_id: terminal rule ID per state, or ``-1`` for non-terminal states.
+    :param depth: trie depth per state.
+    :param sample: lowercase sample term traversing each state.
+    :return: immutable ``DenyIndex`` with failure and match links.
+    """
+    size = len(nexts)
+    fail = [0] * size
+    unbounded_link = [0] * size
+    bounded_link = [0] * size
+    queue: deque[int] = deque(nexts[0].values())
+
+    while queue:
+        r = queue.popleft()
+
+        for ch, u in nexts[r].items():
+            f = fail[r]
+
+            while f and ch not in nexts[f]:
+                f = fail[f]
+
+            fu = nexts[f].get(ch, 0)
+            fail[u] = fu
+            ftid = term_id[fu]
+            is_unb = ftid != -1 and not rules[ftid].word_bounded
+            unbounded_link[u] = fu if is_unb else unbounded_link[fu]
+            is_bnd = ftid != -1 and rules[ftid].word_bounded and WORD_CHAR_RE.match(sample[u][depth[u] - depth[fu] - 1]) is None
+            bounded_link[u] = fu if is_bnd else bounded_link[fu]
+            queue.append(u)
+
+    return DenyIndex(tuple(rules), tuple(nexts), tuple(fail), tuple(term_id), tuple(unbounded_link), tuple(bounded_link))
+
+
 def _load_denylist(repo: Path) -> DenyIndex | None:
     """
     Load optional repo-local denylist terms and compile an Aho-Corasick index.
@@ -1482,13 +1526,7 @@ def _load_denylist(repo: Path) -> DenyIndex | None:
     :param repo: resolved repository root directory.
     :return: compiled ``DenyIndex``, or None when absent or empty.
     """
-    text: str | None = None
-
-    for rel in DENYLIST_RELS:
-        text = _read_repo_text(repo, rel)
-
-        if text is not None:
-            break
+    text = next((t for rel in DENYLIST_RELS if (t := _read_repo_text(repo, rel)) is not None), None)
 
     if text is None:
         return None
@@ -1528,31 +1566,7 @@ def _load_denylist(repo: Path) -> DenyIndex | None:
     if not rules:
         return None
 
-    size = len(nexts)
-    fail = [0] * size
-    unbounded_link = [0] * size
-    bounded_link = [0] * size
-    queue: deque[int] = deque(nexts[0].values())
-
-    while queue:
-        r = queue.popleft()
-
-        for ch, u in nexts[r].items():
-            f = fail[r]
-
-            while f and ch not in nexts[f]:
-                f = fail[f]
-
-            fu = nexts[f].get(ch, 0)
-            fail[u] = fu
-            ftid = term_id[fu]
-            is_unb = ftid != -1 and not rules[ftid].word_bounded
-            unbounded_link[u] = fu if is_unb else unbounded_link[fu]
-            is_bnd = ftid != -1 and rules[ftid].word_bounded and WORD_CHAR_RE.match(sample[u][depth[u] - depth[fu] - 1]) is None
-            bounded_link[u] = fu if is_bnd else bounded_link[fu]
-            queue.append(u)
-
-    return DenyIndex(tuple(rules), tuple(nexts), tuple(fail), tuple(term_id), tuple(unbounded_link), tuple(bounded_link))
+    return _build_denylist_index(rules, nexts, term_id, depth, sample)
 
 
 def _scan_denylist(

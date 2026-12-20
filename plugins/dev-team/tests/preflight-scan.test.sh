@@ -869,6 +869,13 @@ deny_empty_out="$("$SCAN" --scope=full --repo "$deny_repo" 2>&1)"
 check "empty .dev-team/ denylist overrides legacy .claude/ denylist" \
   "$(grep -c '\[AI010\]' <<<"$deny_empty_out")" "0"
 
+: >"$deny_repo/.dev-team/public-surface-deny.txt"
+git_clean "$deny_repo" add .dev-team/public-surface-deny.txt
+git_clean "$deny_repo" commit -q -m "zero-byte dev-team denylist"
+deny_zero_out="$("$SCAN" --scope=full --repo "$deny_repo" 2>&1)"
+check "zero-byte .dev-team/ denylist overrides legacy .claude/ denylist" \
+  "$(grep -c '\[AI010\]' <<<"$deny_zero_out")" "0"
+
 # Extensionless shebang detection and negative cases
 shebang_repo="$TMP/shebang"
 mkdir -p "$shebang_repo/bin" "$shebang_repo/tests"
@@ -894,9 +901,25 @@ cat >"$shebang_repo/bin/py_unset" <<'PY'
 #!/usr/bin/env -u PYTHONPATH python3
 # TODO: unset flag
 PY
+cat >"$shebang_repo/bin/py_c" <<'PY'
+#!/usr/bin/env -C /tmp python3
+# TODO: -C flag
+PY
+cat >"$shebang_repo/bin/py_unset_long" <<'PY'
+#!/usr/bin/env --unset PYTHONPATH python3
+# TODO: --unset flag
+PY
+cat >"$shebang_repo/bin/py_chdir" <<'PY'
+#!/usr/bin/env --chdir /tmp python3
+# TODO: --chdir flag
+PY
 cat >"$shebang_repo/bin/py_dd" <<'PY'
 #!/usr/bin/env -- python3
 # TODO: double dash
+PY
+cat >"$shebang_repo/bin/py_abs" <<'PY'
+#!/usr/bin/env /usr/bin/python3
+# TODO: absolute python path via env
 PY
 cat >"$shebang_repo/bin/py_direct" <<'PY'
 #!/usr/bin/python3.12
@@ -935,13 +958,21 @@ printf '#!/usr/bin/env ruby\n# TODO: ignored interpreter\n' >"$shebang_repo/bin/
 printf '#!\n# TODO: empty shebang\n' >"$shebang_repo/bin/empty_shebang"
 printf '#!/usr/bin/env -S\n# TODO: env flag only\n' >"$shebang_repo/bin/env_only"
 printf '#!/usr/bin/env -S foo python3\n# TODO: non-python cmd\n' >"$shebang_repo/bin/bad_env"
+printf '#!/usr/bin/env -- -foo python3\n# TODO: dash arg after --\n' >"$shebang_repo/bin/bad_dd"
+python3 -c '
+import pathlib
+pathlib.Path("'"$shebang_repo"'/bin/bad_unicode_ver").write_text(
+    "#!/usr/bin/env python3.\u0661\n# TODO: non-ascii digit\n",
+    encoding="utf-8",
+)
+'
 git_clean "$shebang_repo" add -A
 git_clean "$shebang_repo" commit -q -m "shebang cases"
 shebang_out="$("$SCAN" --scope=full --repo "$shebang_repo" 2>&1)"
 check "shebang python scripts trigger AI007 and CH004" \
   "$(grep -cE '^bin/py_env:.*\[(AI007|CH004)\]' <<<"$shebang_out")" "2"
-check "shebang python variants (-S, -u, --, python3.12) trigger AI002" \
-  "$(grep -cE '^bin/py_(split|unset|dd|direct):.*\[AI002\]' <<<"$shebang_out")" "4"
+check "shebang python variants (-S, -u, -C, --unset, --chdir, --, /usr/bin/python3, python3.12) trigger AI002" \
+  "$(grep -cE '^bin/py_(split|unset|c|unset_long|chdir|dd|abs|direct):.*\[AI002\]' <<<"$shebang_out")" "8"
 check "extensionless python test script triggers CH006" \
   "$(grep -c '^tests/py_test_script:.*\[CH006\] (HIGH)' <<<"$shebang_out")" "1"
 check "shebang shell scripts trigger AI002 and AI007 without Python CH004" \
@@ -949,7 +980,7 @@ check "shebang shell scripts trigger AI002 and AI007 without Python CH004" \
 check "shebang shell script does not trigger Python CH004" \
   "$(grep -c '^bin/sh_env:.*\[CH004\]' <<<"$shebang_out")" "0"
 check "non-script extensionless, suffixed, and unrecognized shebang files stay skipped" \
-  "$(grep -cE '^(NOTICE|Makefile|Dockerfile|PLAIN|bin/(notes\.txt|ruby_tool|empty_shebang|env_only|bad_env)):' <<<"$shebang_out")" "0"
+  "$(grep -cE '^(NOTICE|Makefile|Dockerfile|PLAIN|bin/(notes\.txt|ruby_tool|empty_shebang|env_only|bad_env|bad_dd|bad_unicode_ver)):' <<<"$shebang_out")" "0"
 
 # Invalid repo exits 2
 "$SCAN" --repo "$TMP/missing" >/dev/null 2>&1
