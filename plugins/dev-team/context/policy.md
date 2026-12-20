@@ -33,9 +33,8 @@ Pipeline: `/tpm` intake → plan → slices tagged `trivial`/`low`/`medium`/`hig
 implementer → PR → five review gates → fix-until-clean → merge. Procedure: `tpm`; policy: here.
 
 **Tiered delegation.** Difficulty sets spec depth and resolves `(Model, Effort, Backend)` from the
-active harness's `## Models` table (injected by `session-context.sh models --harness <name>`;
-inherits repo → `~/.claude/DEV_PROCESS.md` → `dev-process.default.md`). Stay in the active harness;
-cross only when `Backend` names another.
+active harness's `## Models` table (injected at SessionStart; see `dev-process-contract.md`). Stay
+in the active harness; cross only when `Backend` names another.
 
 - `trivial` → `trivial` row; closed-world ticket. On a local/non-SOTA model distinct from the gate
   tier, use two-step pre-flight: pass tests, lint, and `preflight-scan --scope=diff`, commit
@@ -50,16 +49,15 @@ cross only when `Backend` names another.
 - Auto-escalate `trivial → low → medium → high` via each tier's row (model- or effort-tiered);
   local/non-SOTA `trivial` moves to `low` on strike 1 (re-tagged; `tpm` 5.2). Misclassified
   difficulty is the main risk; escalation is the valve.
-- Explorers/planners use `high`; `cold-reader` resolves `cold-reader`.
+- Explorers/planners use `high`; `cold-reader` uses its own row.
 
 **Model policy.**
 
 - Main session uses `orchestrator`. On Claude Code, `fable` is a subagent only as `audit`'s
   `cold-reader` (read-only, never a gate or implementer).
-- Alias harnesses (Claude Code: `haiku`, `sonnet`, `opus`, `fable`) use **aliases only** in
-  frontmatter, per-call `model`, and `claude -p --model`; versioned Claude ids are defects. Others
-  (Pi: `litellm/kimi-k3`) use provider/model ids or `inherit` plus optional `Effort` (`off`,
-  `minimal`, `low`, `medium`, `high`, `xhigh`, `max`).
+- Alias harnesses (Claude Code: `haiku`, `sonnet`, `opus`, `fable`) use aliases only in frontmatter,
+  per-call `model`, and `claude -p --model`; versioned Claude ids are defects. Others (Pi:
+  `litellm/kimi-k3`) use provider/model ids or `inherit` plus optional `Effort`.
 - Frontmatter carries Claude Code's top tier (`opus`: `implementer`, `pr-reviewer`,
   `security-reviewer`; `sonnet`: other gates; `fable`: `cold-reader`); route per call from
   `## Models`. Never pin models in skills or set `CLAUDE_CODE_SUBAGENT_MODEL`.

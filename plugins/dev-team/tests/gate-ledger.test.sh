@@ -186,13 +186,20 @@ rm -rf "$live_lock"
 "$GL" record model/fmt 1 pr-reviewer PASS 0 hm1 opus@high >/dev/null
 "$GL" record model/fmt 1 code-health PASS 0 hm1 litellm/kimi-k3@medium >/dev/null
 "$GL" record model/fmt 1 oss-reviewer PASS 0 hm1 litellm/kimi-k3 >/dev/null
+"$GL" record model/fmt 1 security-review PASS 0 hm1 openrouter/meta-llama/llama-3.3 >/dev/null
 check "model@effort is stored verbatim in ledger" \
   "$(jq -r '.gates["pr-reviewer"].model' "$GATE_LEDGER_ROOT/model__fmt/1.json")" "opus@high"
 check "provider/model@effort is stored verbatim in history" \
   "$(sed -n '2p' "$GATE_LEDGER_ROOT/model__fmt/1.history.jsonl" | jq -r .model)" "litellm/kimi-k3@medium"
 check "provider/model without effort is accepted" \
   "$(jq -r '.gates["oss-reviewer"].model' "$GATE_LEDGER_ROOT/model__fmt/1.json")" "litellm/kimi-k3"
-for bad_model in "opus@bogus" "opus@" "/litellm/kimi-k3" "litellm/kimi-k3/" "a//b" "opus@high@low"; do
+check "3-segment provider/model is accepted" \
+  "$(jq -r '.gates["security-review"].model' "$GATE_LEDGER_ROOT/model__fmt/1.json")" "openrouter/meta-llama/llama-3.3"
+for effort in off minimal low xhigh max; do
+  check "valid effort '$effort' is accepted" \
+    "$("$GL" record model/fmt 2 pr-reviewer PASS 0 hm2 "opus@$effort" >/dev/null 2>&1; echo $?)" "0"
+done
+for bad_model in "opus@bogus" "opus@" "opus@HIGH" "opus@high " "/litellm/kimi-k3" "litellm/kimi-k3/" "a//b" "opus@high@low"; do
   check "invalid model '$bad_model' exits 2" \
     "$("$GL" record model/fmt 1 readme-writer PASS 0 hm1 "$bad_model" >/dev/null 2>&1; echo $?)" "2"
 done

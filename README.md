@@ -8,7 +8,7 @@ stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md
 It reads `DEV_PROCESS.md` from the repository root, falling back to `~/.claude/DEV_PROCESS.md` and
 then to a built-in default.
 
-Status (December 2026): active development (v0.24.0); supports Claude Code, Antigravity, and Pi.
+Status (December 2026): active development (v0.25.0); supports Claude Code, Antigravity, and Pi.
 
 ## Contents
 
@@ -130,13 +130,13 @@ gated change; a file whose section is absent or reads `Not allowed.` keeps the m
 All five gates run in parallel on every PR head (narrowable per repository via the optional `gates:`
 frontmatter key in `DEV_PROCESS.md`), and any finding at any severity blocks merge:
 
-| Gate              | Agent                                                                            | Checks                                                                                                        |
-| ----------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `pr-reviewer`     | [`pr-reviewer.md`](plugins/dev-team/agents/pr-reviewer.md)                       | Acceptance criteria, diff correctness, bugs, and test coverage.                                               |
-| `code-health`     | [`code-health-reviewer.md`](plugins/dev-team/agents/code-health-reviewer.md)     | Code economy, YAGNI, comment/docstring budget, and structural followability.                                  |
-| `oss-reviewer`    | [`oss-readiness-reviewer.md`](plugins/dev-team/agents/oss-readiness-reviewer.md) | Open-source readiness, license/manifest signals, and structural AI tells.                                     |
-| `security-review` | [`security-reviewer.md`](plugins/dev-team/agents/security-reviewer.md)           | Vulnerability and untrusted-input audit on the PR diff (`security-review` skill; always runs at `top-gates`). |
-| `readme-writer`   | [`readme-reviewer.md`](plugins/dev-team/agents/readme-reviewer.md)               | README drift, structure, quickstart verification, and manifest triple-match.                                  |
+| Gate              | Agent                                                                            | Checks                                                                                                                             |
+| ----------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `pr-reviewer`     | [`pr-reviewer.md`](plugins/dev-team/agents/pr-reviewer.md)                       | Acceptance criteria, diff correctness, bugs, and test coverage.                                                                    |
+| `code-health`     | [`code-health-reviewer.md`](plugins/dev-team/agents/code-health-reviewer.md)     | Code economy, YAGNI, comment/docstring budget, and structural followability.                                                       |
+| `oss-reviewer`    | [`oss-readiness-reviewer.md`](plugins/dev-team/agents/oss-readiness-reviewer.md) | Open-source readiness, license/manifest signals, and structural AI tells.                                                          |
+| `security-review` | [`security-reviewer.md`](plugins/dev-team/agents/security-reviewer.md)           | Vulnerability and untrusted-input audit on the PR diff (`security-review` skill; always runs at `top-gates`; Opus on Claude Code). |
+| `readme-writer`   | [`readme-reviewer.md`](plugins/dev-team/agents/readme-reviewer.md)               | README drift, structure, quickstart verification, and manifest triple-match.                                                       |
 
 ## Verdict guard
 

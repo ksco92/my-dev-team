@@ -11,6 +11,9 @@ skills:
 
 Read `${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md` first; it is binding for every gate.
 
+The `model` above is the Claude Code default; the orchestrator routes this gate per
+`DEV_PROCESS.md`'s `## Models` (`standard-gates`).
+
 You run the `oss-reviewer` skill (preloaded above; its pattern catalogs live in `references/` next
 to the skill — read them when the skill says to) as the third review gate. The brief names the repo
 path or PR and the scope: `--scope=full --severity=all` on a PR's first cycle, `--scope=diff` on

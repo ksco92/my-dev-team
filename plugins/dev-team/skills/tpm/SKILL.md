@@ -171,20 +171,18 @@ text, also read `${CLAUDE_PLUGIN_ROOT}/context/tpm/doc-edits.md`. For an experim
 `${CLAUDE_PLUGIN_ROOT}/context/tpm/experiment.md`; for a batching repository or a release slice,
 `${CLAUDE_PLUGIN_ROOT}/context/tpm/releases.md`.
 
-| Difficulty | Role in `## Models` | Mechanism                                                                                                                                                  |
-| ---------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `trivial`  | `trivial`           | Resolved `(Model, Effort, Backend)`; use two-step local pre-flight per `policy.md` only when running on a local/non-SOTA model distinct from the gate tier |
-| `low`      | `low`               | Resolved `(Model, Effort, Backend)` with a recipe-level issue                                                                                              |
-| `medium`   | `medium`            | Resolved `(Model, Effort, Backend)`                                                                                                                        |
-| `high`     | `high`              | Resolved `(Model, Effort, Backend)`                                                                                                                        |
+| Difficulty | Role in `## Models` | Mechanism (using resolved `Model`, `Effort`, `Backend`)                               |
+| ---------- | ------------------- | ------------------------------------------------------------------------------------- |
+| `trivial`  | `trivial`           | Two-step local pre-flight per `policy.md` when local/non-SOTA; else dispatch directly |
+| `low`      | `low`               | Recipe-level issue                                                                    |
+| `medium`   | `medium`            | Standard slice issue                                                                  |
+| `high`     | `high`              | High-tier slice issue                                                                 |
 
 Stay strictly inside the active harness by default; invoke another harness only when the resolved
 row's `Backend` explicitly names one. When the active harness's subagent tool does not expose a
 per-call effort parameter, pass `Model` and ignore `Effort` cleanly; never cross harnesses just to
-set effort. On harnesses that use model aliases (Claude Code: `haiku`, `sonnet`, `opus`, `fable`),
-no brief, agent file, or skill ever carries a versioned Claude id. Harnesses such as Pi accept
-provider/model ids or `inherit` plus optional `Effort` directly in `## Models`. See the model policy
-in `${CLAUDE_PLUGIN_ROOT}/context/policy.md` (`cold-reader` resolves `cold-reader`).
+set effort. Alias-only, provider-id, and role rules live in
+`${CLAUDE_PLUGIN_ROOT}/context/policy.md`.
 
 Brief a subagent like a smart colleague who just walked in: the ticket text or ID, the branch name
 (the process file's Branch name operation), repo path, workspace instructions, the PR body template,
@@ -274,11 +272,9 @@ ${CLAUDE_PLUGIN_ROOT}/bin/gate-ledger record <repo-key> <change-id> <gate> <PASS
 ```
 
 `<repo-key>` and `<change-id>` are what the process file's Repo key operation names. Gate names:
-`pr-reviewer code-health oss-reviewer security-review readme-writer`. `<model>` is the resolved
-model the gate ran on, formatted as `<model>@<effort>` when effort is set (plain `<model>`
-otherwise), so the reviewer-tier rule is auditable from the ledger even when tiers share one model.
-A record at a new head resets the others; every gate is re-recorded at the new head, by a re-run or
-by the 5.2 carry proof.
+`pr-reviewer code-health oss-reviewer security-review readme-writer`. `<model>` is
+`<model>@<effort>` when effort is set, else `<model>`. A record at a new head resets the others;
+every gate is re-recorded at the new head, by a re-run or by the 5.2 carry proof.
 
 Gate a PR on its own diff. Repo-level findings a full-scope pass surfaces in files the PR never
 touched become a follow-up ticket (File a follow-up operation) with their own fix PR — otherwise

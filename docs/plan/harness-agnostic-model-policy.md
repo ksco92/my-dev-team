@@ -83,10 +83,8 @@ eliminates conflicting instructions and documents mixed-model and effort-tiered 
       `.claude/rules/docs.md`, keeping the one-line description byte-identical across all 6 synced
       files) to document `## Models`, `dev-process models` / `dev-process model`, and the
       stay-in-harness rule.
-- [ ] Bump version to `0.24.0` initially (and on final rebase after `pi-adapter-models-and-effort`
-      merges, set to `(main's current minor + 1).0`, i.e., `0.25.0`) in
-      `plugins/dev-team/.claude-plugin/plugin.json` and root `package.json`, and update `README.md`
-      status line to match.
+- [ ] Bump version to `0.25.0` in `plugins/dev-team/.claude-plugin/plugin.json` and root
+      `package.json`, and update `README.md` status line to `v0.25.0`.
 
 ## Acceptance Criteria
 
