@@ -37,7 +37,7 @@ neighbouring bullets are reworded.
       parenthetical to ``Phase 5: `gates.md` + `findings.md` + `review-probes.md` `` so it matches
       `tpm/SKILL.md`.
 
-### 2. Decision table (2 folds, 4 moves, 1 merge, 2 new keeps, 2 drops; 429 existing bullets unchanged = 440 total)
+### 2. Decision table (2 folds, 4 moves, 1 merge, 2 new keeps, 2 deferred; 428 existing bullets unchanged + 1 merge target rewritten in place = 440 total)
 
 - [x] **Fold** `plugins/dev-team/context/tpm/gates.md` ("A gate reads a ticket body whole through
       the Read ticket operation, never through `head -N`; a truncated read reports a recorded
@@ -60,8 +60,9 @@ neighbouring bullets are reworded.
       the collected count with the definition count; a re-appended block silently shadows the fixed
       copy and revives the defective one while the suite stays green.") verbatim to
       `plugins/dev-team/context/python-coding-guide.md` (`## Learned patterns`). - Loader lines:
-      `context/policy.md:11`, `context/agent-baseline.md:50-52`, `agents/pr-reviewer.md:44`,
-      `skills/code-health/SKILL.md` Context Loading 1, `skills/oss-reviewer/SKILL.md` step 5.
+      `context/policy.md:11`, `context/agent-baseline.md:50-53`, `agents/pr-reviewer.md:44-45`,
+      `skills/code-health/SKILL.md:44` (Context Loading step 2), `skills/oss-reviewer/SKILL.md:61`
+      (step 4).
 - [x] **Move** `plugins/dev-team/context/tpm/review-probes.md` ("For a dependency pin, compare the
       manifest inside the downloaded tarball with the registry metadata and with the source manifest
       at the attested commit, compare the lockfile's `hasInstallScript` with whether the tarball
@@ -69,7 +70,7 @@ neighbouring bullets are reworded.
       lockfile's integrity, and check that the provenance attestation's subject digest equals the
       tarball's hash before reading its commit; registry metadata alone can omit an install script
       the tarball carries.") verbatim to `plugins/dev-team/agents/security-reviewer.md`
-      (`## Learned patterns`). - Loader line: `skills/tpm/SKILL.md:257` (`security-reviewer` runs
+      (`## Learned patterns`). - Loader line: `skills/tpm/SKILL.md:270` (`security-reviewer` runs
       unconditionally on every PR head at `top-gates`).
 - [x] **Move** `plugins/dev-team/context/tpm/verification.md` ("A mutation is applied with an edit
       that fails when its pattern is absent and confirmed with `git diff` before a green run is
@@ -99,10 +100,12 @@ neighbouring bullets are reworded.
       `An executable Python script outside an installed package that imports a sibling helper module must add its resolved script directory to \`sys.path\`
       before that import (or run as an installed entry point), because \`PYTHONSAFEPATH=1\` omits
       the script directory from \`sys.path\`.`
-- [x] **Drop (candidates 3 & 4 — ground 4: repo-specific to `ksco92/my-dev-team`)**: do NOT add
-      `preflight-scan` `#!` shebang detection or solo-maintainer `main` branch protection to the
-      plugin's cross-repo files; record both drops with their grounds in the PR body's decision
-      table.
+- [x] **Deferred (candidates 3 & 4 — repo-specific to `ksco92/my-dev-team`, pending upcoming PR)**:
+      do NOT add `preflight-scan` `#!` shebang detection or solo-maintainer `main` branch protection
+      to the plugin's cross-repo files; record both in the PR body's decision table as `deferred`
+      (excluded from plugin lesson files; pending the upcoming `my-dev-team` code & repo-rules PR,
+      after which they close as ground-4 drops per
+      `plugins/dev-team/skills/lessons/SKILL.md:103-106`).
 
 ### 3. Version bump, ticket closure, and verification
 

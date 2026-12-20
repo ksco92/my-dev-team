@@ -161,7 +161,7 @@ slice involves a deploy or data load, a post-publish install, interruption handl
 new CI leg, a broadly failing UI suite, a tool flag a skill relies on, a value claimed to leave a
 tool's or a job's behaviour unchanged, a shipped skill's dry run, a live run or its recorded input,
 live evidence in a PR body or a walk-through, a live-proof claim after a policy change, a
-response-schema test, or a test count or mutation, also read
+response-schema test, or a test count, also read
 `${CLAUDE_PLUGIN_ROOT}/context/tpm/verification.md`; when it involves a benchmark or published
 number, a performance or complexity fix, a timeout or capacity sizing, a profile, a port or parity
 target, a new binding or FFI layer, or an output-comparison harness, also read
