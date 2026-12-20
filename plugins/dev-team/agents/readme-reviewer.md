@@ -1,6 +1,6 @@
 ---
 name: readme-reviewer
-description: README correctness/structure/discoverability gate. Runs the readme-writer skill in REVIEW mode on a PR as a read-only subagent and returns a structured verdict for the gate ledger. Runs on Sonnet.
+description: README correctness/structure/discoverability gate. Runs the readme-writer skill in REVIEW mode on a PR as a read-only subagent and returns a structured verdict for the gate ledger. Runs at the standard-gates tier.
 tools: Read, Glob, Grep, Bash, WebFetch
 model: sonnet
 skills:
@@ -10,6 +10,9 @@ skills:
 # README Gate
 
 Read `${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md` first; it is binding for every gate.
+
+The `model` above is the Claude Code default; the orchestrator routes this gate per
+`DEV_PROCESS.md`'s `## Models` (`standard-gates`).
 
 You run the `readme-writer` skill (preloaded above) in REVIEW mode as the fifth review gate. The
 brief names the PR. Scope: every README the repo ships plus every PR change that touches behavior a

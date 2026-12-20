@@ -8,7 +8,7 @@ stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md
 It reads `DEV_PROCESS.md` from the repository root, falling back to `~/.claude/DEV_PROCESS.md` and
 then to a built-in default.
 
-Status (December 2026): active development (v0.24.0); supports Claude Code, Antigravity, and Pi.
+Status (December 2026): active development (v0.25.0); supports Claude Code, Antigravity, and Pi.
 
 ## Contents
 
@@ -105,9 +105,20 @@ gates.
 agents run; they carry no commands of their own, and a lesson true only on a GitHub host keeps its
 command and says so. The operations it covers, and the forms the merge hook guards, are listed in
 `plugins/dev-team/context/dev-process-contract.md`; a blank copy is
-`plugins/dev-team/templates/DEV_PROCESS.md`, with examples in `docs/examples/DEV_PROCESS.github.md`
-and `docs/examples/DEV_PROCESS.asana.md`. Run `plugins/dev-team/bin/dev-process` with no arguments
-for its usage.
+`plugins/dev-team/templates/DEV_PROCESS.md`, with examples in `docs/examples/DEV_PROCESS.github.md`,
+`docs/examples/DEV_PROCESS.asana.md`, and
+[`docs/examples/models-routing-examples.md`](docs/examples/models-routing-examples.md). Run
+`plugins/dev-team/bin/dev-process` with no arguments for its usage.
+
+An optional `## Models` section maps eight canonical roles (`orchestrator`, `trivial`, `low`,
+`medium`, `high`, `standard-gates`, `top-gates`, `cold-reader`) per harness (`### claude-code`,
+`### antigravity`, `### pi`, or custom names) to `Model`, optional `Effort`, and optional `Backend`.
+It inherits independently at section level (`<repo>/DEV_PROCESS.md` -> `~/.claude/DEV_PROCESS.md` ->
+`plugins/dev-team/context/dev-process.default.md`), is injected per active harness by
+`session-context.sh models --harness <name>`, and can be queried with `dev-process models`,
+`dev-process models-path`, and `dev-process model <harness> <role>`. Subagents and gates stay inside
+the active harness by default; cross-harness delegation runs only when a row's `Backend` names
+another harness.
 
 The Experiment section turns on an experiment mode when the owner asks for one: slice branches are
 merged into one experiment branch with no tickets, change requests, gates, tests, or CI, and its
@@ -119,13 +130,13 @@ gated change; a file whose section is absent or reads `Not allowed.` keeps the m
 All five gates run in parallel on every PR head (narrowable per repository via the optional `gates:`
 frontmatter key in `DEV_PROCESS.md`), and any finding at any severity blocks merge:
 
-| Gate              | Agent                                                                            | Checks                                                                                                 |
-| ----------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `pr-reviewer`     | [`pr-reviewer.md`](plugins/dev-team/agents/pr-reviewer.md)                       | Acceptance criteria, diff correctness, bugs, and test coverage.                                        |
-| `code-health`     | [`code-health-reviewer.md`](plugins/dev-team/agents/code-health-reviewer.md)     | Code economy, YAGNI, comment/docstring budget, and structural followability.                           |
-| `oss-reviewer`    | [`oss-readiness-reviewer.md`](plugins/dev-team/agents/oss-readiness-reviewer.md) | Open-source readiness, license/manifest signals, and structural AI tells.                              |
-| `security-review` | [`security-reviewer.md`](plugins/dev-team/agents/security-reviewer.md)           | Vulnerability and untrusted-input audit on the PR diff (`security-review` skill; always runs on Opus). |
-| `readme-writer`   | [`readme-reviewer.md`](plugins/dev-team/agents/readme-reviewer.md)               | README drift, structure, quickstart verification, and manifest triple-match.                           |
+| Gate              | Agent                                                                            | Checks                                                                                                                             |
+| ----------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `pr-reviewer`     | [`pr-reviewer.md`](plugins/dev-team/agents/pr-reviewer.md)                       | Acceptance criteria, diff correctness, bugs, and test coverage.                                                                    |
+| `code-health`     | [`code-health-reviewer.md`](plugins/dev-team/agents/code-health-reviewer.md)     | Code economy, YAGNI, comment/docstring budget, and structural followability.                                                       |
+| `oss-reviewer`    | [`oss-readiness-reviewer.md`](plugins/dev-team/agents/oss-readiness-reviewer.md) | Open-source readiness, license/manifest signals, and structural AI tells.                                                          |
+| `security-review` | [`security-reviewer.md`](plugins/dev-team/agents/security-reviewer.md)           | Vulnerability and untrusted-input audit on the PR diff (`security-review` skill; always runs at `top-gates`; Opus on Claude Code). |
+| `readme-writer`   | [`readme-reviewer.md`](plugins/dev-team/agents/readme-reviewer.md)               | README drift, structure, quickstart verification, and manifest triple-match.                                                       |
 
 ## Verdict guard
 

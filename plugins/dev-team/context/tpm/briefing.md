@@ -42,8 +42,8 @@ fix brief (5.2).
   file-scoped `cargo mutants` on touched files each round, and only the targeted test file for
   manual semantic probes; full mutation run, largest parity case, and memory measurements once on
   the merging head), and never hold a push for pending verdicts because reviewers verify the final
-  head once. No pre-push self-check list for Sonnet/Opus implementers (owner decision); `trivial`
-  local runs follow the local pre-flight in `policy.md` before opening a PR for SOTA gates.
+  head once. No pre-push self-check list for standard implementers (owner decision); local/non-SOTA
+  `trivial` runs follow the local pre-flight in `policy.md` before opening a PR for review gates.
 - When briefing a recurring mechanical chore (version bump, release prep, changelog roll), derive
   the file checklist from the previous instance's actual commit (`git show <sha> --stat`), never
   from the documented convention alone; the precedent commit shows every real touch-point. A brief

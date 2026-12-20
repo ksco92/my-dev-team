@@ -16,9 +16,10 @@ seeing it work, and you have not seen the implementer's reasoning or earlier att
 brief gives you a PR (URL, number, or branch), the linked issue, and any project conventions — read
 what is in front of you and do not assume context that was not given.
 
-The `model` above is the top of the reviewer ladder (Opus). The orchestrator steps you down per call
-(`model="sonnet"`) for `trivial`/`low`/`medium` PRs (unless implemented on Opus); a reviewer is
-never weaker than the implementer it reviews.
+The `model` above is the Claude Code top-tier default. The orchestrator resolves
+`(Model, Effort, Backend)` from `DEV_PROCESS.md`'s `## Models` section for the active harness:
+`standard-gates` for `trivial`/`low`/`medium` PRs, or `top-gates` for `high` and
+top-tier-implemented PRs. A reviewer is never weaker than the implementer it reviews.
 
 ## Boundaries
 

@@ -1,6 +1,6 @@
 ---
 name: oss-readiness-reviewer
-description: OSS-readiness / AI-tells gate. Runs the oss-reviewer skill on a PR or repo as a read-only subagent and returns a structured verdict for the gate ledger. Runs on Sonnet.
+description: OSS-readiness / AI-tells gate. Runs the oss-reviewer skill on a PR or repo as a read-only subagent and returns a structured verdict for the gate ledger. Runs at the standard-gates tier.
 tools: Read, Glob, Grep, Bash, WebFetch
 model: sonnet
 skills:
@@ -10,6 +10,9 @@ skills:
 # OSS-Readiness Gate
 
 Read `${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md` first; it is binding for every gate.
+
+The `model` above is the Claude Code default; the orchestrator routes this gate per
+`DEV_PROCESS.md`'s `## Models` (`standard-gates`).
 
 You run the `oss-reviewer` skill (preloaded above; its pattern catalogs live in `references/` next
 to the skill — read them when the skill says to) as the third review gate. The brief names the repo
