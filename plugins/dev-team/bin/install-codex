@@ -19,62 +19,31 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import TypedDict, cast
+
+sys.dont_write_bytecode = True
+
+from _installer_common import agent_pointer_lines, parse_frontmatter, write_no_follow
 
 MANIFEST_FILE = ".dev-team-codex-manifest.json"
 PLUGIN_ID = "dev-team@ksco92"
 HOOK_EVENTS = ("PreToolUse", "SubagentStop", "SessionStart")
 WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit"})
 MACOS_CODEX_BIN = Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex")
-FRONTMATTER_RE = re.compile(r"^---\n(.*?)\n---\n", re.DOTALL)
 CODEX_HOOK_CMD_RE = re.compile(r"(?:^|[\s/\"'])codex-hook\.sh(?:[\"']|\s)")
 SUBPROCESS_TIMEOUT = 60
 
 
-def _parse_frontmatter(text: str) -> dict[str, object]:
-    """
-    Parse the minimal YAML frontmatter subset used by plugin agent definitions.
+class _Manifest(TypedDict):
+    """Typed schema for ``.dev-team-codex-manifest.json``."""
 
-    :param text: full Markdown content of an agent file.
-    :return: dictionary of scalar strings and string lists parsed from frontmatter.
-    """
-    match = FRONTMATTER_RE.match(text)
-
-    if match is None:
-        return {}
-
-    result: dict[str, object] = {}
-    current_list_key: str | None = None
-
-    for raw_line in match.group(1).split("\n"):
-        stripped = raw_line.strip()
-
-        if not stripped or stripped.startswith("#"):
-            continue
-
-        if current_list_key is not None and stripped.startswith("- "):
-            items = result[current_list_key]
-
-            if isinstance(items, list):
-                items.append(stripped[2:].strip().strip("'\""))
-
-            continue
-
-        current_list_key = None
-
-        if ":" not in raw_line:
-            continue
-
-        key, val = raw_line.split(":", 1)
-        key = key.strip()
-        val = val.strip()
-
-        if not val:
-            result[key] = []
-            current_list_key = key
-        else:
-            result[key] = val.strip("'\"")
-
-    return result
+    version: int
+    source: str
+    agents: list[str]
+    hook_commands: list[str]
+    created_hooks_json: bool
+    plugin_installed: bool
+    plugin_id: str
 
 
 def _sandbox_mode(name: str, raw_tools: object) -> str:
@@ -110,23 +79,11 @@ def _render_agent_toml(agent_path: Path, source: Path) -> tuple[str, str]:
     :return: tuple of ``(filename, toml_content)``.
     :raises RuntimeError: when generated TOML fails validation.
     """
-    meta = _parse_frontmatter(agent_path.read_text(encoding="utf-8"))
+    meta = parse_frontmatter(agent_path.read_text(encoding="utf-8"))
     name = str(meta.get("name") or agent_path.stem)
     description = str(meta.get("description") or f"Subagent for {name}.")
     sandbox_mode = _sandbox_mode(name, meta.get("tools"))
-    skills = meta.get("skills")
-
-    instructions = [
-        f"Plugin root (`CLAUDE_PLUGIN_ROOT`): `{source}`",
-        "",
-        f"Read `{agent_path}` now and follow every instruction verbatim, resolving `${{CLAUDE_PLUGIN_ROOT}}` to `{source}`.",
-    ]
-
-    if isinstance(skills, list) and skills:
-        skill_paths = ", ".join(f"`{source / 'skills' / skill / 'SKILL.md'}`" for skill in skills)
-        instructions.extend(["", f"Preloaded skill(s): read {skill_paths} before starting."])
-
-    body = "\n".join(instructions)
+    body = "\n".join(agent_pointer_lines(agent_path, source, meta.get("skills")))
     escaped_body = body.replace("\\", "\\\\").replace('"""', '\\"\\"\\"')
 
     if escaped_body.endswith('"'):
@@ -140,12 +97,9 @@ def _render_agent_toml(agent_path: Path, source: Path) -> tuple[str, str]:
     )
 
     try:
-        parsed = tomllib.loads(rendered)
+        tomllib.loads(rendered)
     except tomllib.TOMLDecodeError as exc:
         raise RuntimeError(f"generated invalid TOML for {agent_path.name}: {exc}.") from exc
-
-    if parsed.get("name") != name or parsed.get("sandbox_mode") != sandbox_mode:
-        raise RuntimeError(f"generated TOML round-trip mismatch for {agent_path.name}.")
 
     return f"{agent_path.stem}.toml", rendered
 
@@ -198,27 +152,7 @@ def _build_dev_team_hooks(hook_script: Path) -> tuple[dict[str, list[dict[str, o
     return entries, commands
 
 
-def _write_no_follow(path: Path, content: str) -> None:
-    """
-    Write UTF-8 text to ``path`` without following symlinks.
-
-    :param path: destination regular file path.
-    :param content: UTF-8 string content to write.
-    :raises RuntimeError: when ``path`` is a symlink or directory.
-    """
-    if path.is_symlink():
-        raise RuntimeError(f"refusing to write through symlink: {path}.")
-    if path.is_dir():
-        raise RuntimeError(f"refusing to overwrite directory with file: {path}.")
-
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags, 0o644)
-
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(content)
-
-
-def _load_manifest(manifest_path: Path) -> dict[str, object] | None:
+def _load_manifest(manifest_path: Path) -> _Manifest | None:
     """
     Load and validate an existing installer manifest, or return None when absent.
 
@@ -251,7 +185,15 @@ def _load_manifest(manifest_path: Path) -> dict[str, object] | None:
     if not isinstance(commands, list) or not all(isinstance(item, str) for item in commands):
         raise RuntimeError(f"invalid hook_commands list in {manifest_path}.")
 
-    return data
+    return {
+        "version": int(data.get("version", 1)),
+        "source": str(data.get("source", "")),
+        "agents": list(agents),
+        "hook_commands": list(commands),
+        "created_hooks_json": bool(data.get("created_hooks_json", False)),
+        "plugin_installed": bool(data.get("plugin_installed", False)),
+        "plugin_id": str(data.get("plugin_id") or PLUGIN_ID),
+    }
 
 
 def _load_hooks_json(hooks_path: Path) -> dict[str, object]:
@@ -315,37 +257,34 @@ def _strip_managed_hooks(hooks_data: dict[str, object], managed_commands: set[st
     """
     result = dict(hooks_data)
     raw_hooks = hooks_data.get("hooks")
-    hooks_obj = dict(raw_hooks) if isinstance(raw_hooks, dict) else {}
+    hooks_obj: dict[str, object] = dict(raw_hooks) if isinstance(raw_hooks, dict) else {}
 
     for event in HOOK_EVENTS:
         if event not in hooks_obj:
             continue
 
-        raw_groups = hooks_obj[event]
-
-        if not isinstance(raw_groups, list):
-            continue
-
-        kept_groups: list[object] = []
+        raw_groups = cast(list[dict[str, object]], hooks_obj[event])
+        kept_groups: list[dict[str, object]] = []
         event_removed_any = False
 
         for group in raw_groups:
-            if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
+            group_hooks = group.get("hooks")
+
+            if group_hooks is None:
                 kept_groups.append(group)
                 continue
 
-            group_hooks = group["hooks"]
+            hooks_list = cast(list[dict[str, object]], group_hooks)
             kept_hooks = [
                 item
-                for item in group_hooks
+                for item in hooks_list
                 if not (
-                    isinstance(item, dict)
-                    and isinstance(item.get("command"), str)
+                    isinstance(item.get("command"), str)
                     and (item["command"] in managed_commands or CODEX_HOOK_CMD_RE.search(item["command"]) is not None)
                 )
             ]
 
-            removed_here = len(kept_hooks) < len(group_hooks)
+            removed_here = len(kept_hooks) < len(hooks_list)
             event_removed_any = event_removed_any or removed_here
 
             if kept_hooks or not removed_here:
@@ -373,7 +312,6 @@ def _validate_codex_home(codex_home: Path, action: str) -> None:
     """
     if codex_home.is_symlink():
         raise RuntimeError(f"refusing to {action} symlink CODEX_HOME: {codex_home}.")
-
     if codex_home.exists() and not codex_home.is_dir():
         raise RuntimeError(f"refusing to {action} non-directory CODEX_HOME: {codex_home}.")
 
@@ -500,15 +438,57 @@ def _prepare_plugin_install(resolved_source: Path, codex_bin: Path | None) -> tu
     return resolved_bin, repo_root
 
 
-def install(source: Path, codex_home: Path, codex_bin: Path | None = None, skip_plugin: bool = False) -> None:
+def _sync_agents(agents_dir: Path, rendered_agents: dict[str, str], managed_agents: set[str]) -> None:
     """
-    Install dev-team Codex agents, lifecycle hooks, and optional marketplace plugin into ``codex_home``.
+    Write generated agent definitions into ``agents_dir`` and prune removed managed files.
+
+    :param agents_dir: destination ``$CODEX_HOME/agents`` directory.
+    :param rendered_agents: mapping of ``.toml`` filename to validated TOML content.
+    :param managed_agents: ``.toml`` filenames previously managed by this installer.
+    """
+    agents_dir.mkdir(exist_ok=True)
+
+    for filename, content in rendered_agents.items():
+        write_no_follow(agents_dir / filename, content)
+
+    for stale in sorted(managed_agents - set(rendered_agents)):
+        stale_path = agents_dir / stale
+
+        if stale_path.is_file():
+            stale_path.unlink()
+
+
+def _merge_hooks(
+    hooks_data: dict[str, object],
+    managed_commands: set[str],
+    hook_script: Path,
+) -> tuple[dict[str, object], list[str]]:
+    """
+    Replace dev-team hook entries in ``hooks_data`` while preserving unrelated user hooks.
+
+    :param hooks_data: validated existing ``hooks.json`` dictionary.
+    :param managed_commands: previously recorded dev-team command strings.
+    :param hook_script: resolved path to ``hooks/codex-hook.sh``.
+    :return: tuple of ``(merged_hooks_data, new_command_strings)``.
+    """
+    cleaned_hooks = _strip_managed_hooks(hooks_data, managed_commands)
+    new_hook_entries, new_commands = _build_dev_team_hooks(hook_script)
+    hooks_obj = cast(dict[str, object], cleaned_hooks["hooks"])
+
+    for event, groups in new_hook_entries.items():
+        existing = hooks_obj.get(event)
+        hooks_obj[event] = [*(existing if isinstance(existing, list) else []), *groups]
+
+    return cleaned_hooks, new_commands
+
+
+def _resolve_source_inputs(source: Path) -> tuple[Path, Path, list[Path]]:
+    """
+    Validate ``source`` and return its resolved root, hook adapter path, and agent files.
 
     :param source: path to the canonical ``plugins/dev-team`` directory.
-    :param codex_home: destination Codex home directory.
-    :param codex_bin: optional explicit path to the ``codex`` binary.
-    :param skip_plugin: skip Codex marketplace and plugin registration when True.
-    :raises RuntimeError: when source validation, safety checks, or plugin registration fail.
+    :return: tuple of ``(resolved_source, hook_script, agent_sources)``.
+    :raises RuntimeError: when required source directories, adapter, or agents are missing.
     """
     resolved_source = source.resolve()
     agents_src_dir = resolved_source / "agents"
@@ -524,18 +504,30 @@ def install(source: Path, codex_home: Path, codex_bin: Path | None = None, skip_
     if not agent_sources:
         raise RuntimeError(f"no agent definitions found in {agents_src_dir}.")
 
+    return resolved_source, hook_script, agent_sources
+
+
+def install(source: Path, codex_home: Path, codex_bin: Path | None = None, skip_plugin: bool = False) -> None:
+    """
+    Install dev-team Codex agents, lifecycle hooks, and optional marketplace plugin into ``codex_home``.
+
+    :param source: path to the canonical ``plugins/dev-team`` directory.
+    :param codex_home: destination Codex home directory.
+    :param codex_bin: optional explicit path to the ``codex`` binary.
+    :param skip_plugin: skip Codex marketplace and plugin registration when True.
+    :raises RuntimeError: when source validation, safety checks, or plugin registration fail.
+    """
+    resolved_source, hook_script, agent_sources = _resolve_source_inputs(source)
     _validate_codex_home(codex_home, "install into")
     rendered_agents = dict(_render_agent_toml(path, resolved_source) for path in agent_sources)
-    manifest_path = codex_home / MANIFEST_FILE
-    hooks_path = codex_home / "hooks.json"
-    prev_manifest = _load_manifest(manifest_path)
+    prev_manifest = _load_manifest(codex_home / MANIFEST_FILE)
     managed_agents = set(prev_manifest["agents"]) if prev_manifest is not None else set()
     managed_commands = set(prev_manifest["hook_commands"]) if prev_manifest is not None else set()
     _validate_install_paths(codex_home, list(rendered_agents), managed_agents)
+    hooks_path = codex_home / "hooks.json"
     hooks_existed_before = hooks_path.exists()
     hooks_data = _load_hooks_json(hooks_path)
     plugin_target = None if skip_plugin else _prepare_plugin_install(resolved_source, codex_bin)
-
     codex_home.mkdir(parents=True, exist_ok=True)
 
     if plugin_target is not None:
@@ -543,32 +535,13 @@ def install(source: Path, codex_home: Path, codex_bin: Path | None = None, skip_
         _run_codex(resolved_bin, codex_home, ["plugin", "marketplace", "add", str(repo_root)])
         _run_codex(resolved_bin, codex_home, ["plugin", "add", PLUGIN_ID])
 
-    agents_dir = codex_home / "agents"
-    agents_dir.mkdir(exist_ok=True)
+    _sync_agents(codex_home / "agents", rendered_agents, managed_agents)
+    merged_hooks, new_commands = _merge_hooks(hooks_data, managed_commands, hook_script)
+    write_no_follow(hooks_path, json.dumps(merged_hooks, indent=2) + "\n")
+    created_hooks = prev_manifest["created_hooks_json"] if prev_manifest is not None else not hooks_existed_before
+    plugin_installed = True if plugin_target is not None else bool(prev_manifest and prev_manifest["plugin_installed"])
 
-    for filename, content in rendered_agents.items():
-        _write_no_follow(agents_dir / filename, content)
-
-    for stale in sorted(managed_agents - set(rendered_agents)):
-        stale_path = agents_dir / stale
-
-        if stale_path.is_file():
-            stale_path.unlink()
-
-    cleaned_hooks = _strip_managed_hooks(hooks_data, managed_commands)
-    new_hook_entries, new_commands = _build_dev_team_hooks(hook_script)
-    hooks_obj = cleaned_hooks["hooks"]
-
-    if isinstance(hooks_obj, dict):
-        for event, groups in new_hook_entries.items():
-            existing = hooks_obj.get(event)
-            hooks_obj[event] = [*(existing if isinstance(existing, list) else []), *groups]
-
-    _write_no_follow(hooks_path, json.dumps(cleaned_hooks, indent=2) + "\n")
-    created_hooks = bool(prev_manifest.get("created_hooks_json", False)) if prev_manifest is not None else not hooks_existed_before
-    plugin_installed = True if plugin_target is not None else bool(prev_manifest and prev_manifest.get("plugin_installed", False))
-
-    manifest_payload: dict[str, object] = {
+    manifest_payload: _Manifest = {
         "version": 1,
         "source": str(resolved_source),
         "agents": sorted(rendered_agents),
@@ -578,7 +551,7 @@ def install(source: Path, codex_home: Path, codex_bin: Path | None = None, skip_
         "plugin_id": PLUGIN_ID,
     }
 
-    _write_no_follow(manifest_path, json.dumps(manifest_payload, indent=2) + "\n")
+    write_no_follow(codex_home / MANIFEST_FILE, json.dumps(manifest_payload, indent=2) + "\n")
 
 
 def uninstall(codex_home: Path, codex_bin: Path | None = None, skip_plugin: bool = False) -> None:
@@ -602,8 +575,8 @@ def uninstall(codex_home: Path, codex_bin: Path | None = None, skip_plugin: bool
         raise RuntimeError(f"refusing to uninstall without {MANIFEST_FILE} in {codex_home}.")
 
     agents_dir = codex_home / "agents"
-    managed_agents = [str(item) for item in manifest["agents"]] if isinstance(manifest["agents"], list) else []
-    managed_commands = set(manifest["hook_commands"]) if isinstance(manifest["hook_commands"], list) else set()
+    managed_agents = manifest["agents"]
+    managed_commands = set(manifest["hook_commands"])
 
     if agents_dir.is_symlink():
         raise RuntimeError(f"refusing to uninstall through symlink agents directory: {agents_dir}.")
@@ -618,14 +591,9 @@ def uninstall(codex_home: Path, codex_bin: Path | None = None, skip_plugin: bool
     hooks_path = codex_home / "hooks.json"
     hooks_data = _load_hooks_json(hooks_path) if (hooks_path.is_symlink() or hooks_path.exists()) else None
 
-    resolved_bin: Path | None = None
-
-    if bool(manifest.get("plugin_installed", False)) and not skip_plugin:
+    if manifest["plugin_installed"] and not skip_plugin:
         resolved_bin = _resolve_codex_bin(codex_bin)
-
-    if resolved_bin is not None:
-        plugin_id = str(manifest.get("plugin_id") or PLUGIN_ID)
-        _run_codex(resolved_bin, codex_home, ["plugin", "remove", plugin_id])
+        _run_codex(resolved_bin, codex_home, ["plugin", "remove", manifest["plugin_id"]])
 
     if agents_dir.is_dir():
         for name in managed_agents:
@@ -639,12 +607,11 @@ def uninstall(codex_home: Path, codex_bin: Path | None = None, skip_plugin: bool
 
     if hooks_data is not None:
         cleaned = _strip_managed_hooks(hooks_data, managed_commands)
-        hooks_empty = cleaned in ({"hooks": {}}, {})
 
-        if bool(manifest.get("created_hooks_json", False)) and hooks_empty:
+        if manifest["created_hooks_json"] and cleaned == {"hooks": {}}:
             hooks_path.unlink()
         else:
-            _write_no_follow(hooks_path, json.dumps(cleaned, indent=2) + "\n")
+            write_no_follow(hooks_path, json.dumps(cleaned, indent=2) + "\n")
 
     manifest_path.unlink()
 
@@ -664,14 +631,19 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     parser.add_argument("--source", type=Path, default=default_source, help="Path to plugins/dev-team/ in the clone.")
-    parser.add_argument("--codex-home", type=Path, default=None, help="Target CODEX_HOME directory (default: $CODEX_HOME or ~/.codex).")
+    parser.add_argument(
+        "--codex-home",
+        type=Path,
+        default=None,
+        help="Target CODEX_HOME directory (default: $CODEX_HOME or ~/.codex).",
+    )
     parser.add_argument("--codex-bin", type=Path, default=None, help="Explicit path to the codex binary.")
     parser.add_argument("--skip-plugin", action="store_true", help="Skip Codex marketplace and plugin registration.")
     parser.add_argument("--uninstall", action="store_true", help="Remove an existing install-codex installation.")
     args = parser.parse_args(argv)
 
     env_home = os.environ.get("CODEX_HOME", "").strip()
-    codex_home = args.codex_home if args.codex_home is not None else (Path(env_home) if env_home else Path.home() / ".codex")
+    codex_home = args.codex_home or (Path(env_home) if env_home else Path.home() / ".codex")
 
     try:
         if args.uninstall:

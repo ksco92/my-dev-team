@@ -35,8 +35,8 @@ scripts and `agents/*.md` definitions with zero duplicated guard or agent logic.
   - `verdict-guard` (`SubagentStop`): delegate JSON stdin to `hooks/verdict-guard.sh`, preserving
     exit `2` + `stderr` feedback for the five review gates and exiting `0` otherwise.
   - `session-context` (`SessionStart`): delegate to `hooks/session-context.sh "$@"`; prepend
-    `Plugin root (\`${CLAUDE_PLUGIN_ROOT}\`): \`$ROOT\``on`policy`; emit output cleanly and always exit `0`
-    (fail-open so a broken hook never blocks sessions).
+    `` Plugin root (`${CLAUDE_PLUGIN_ROOT}`): `$ROOT` `` on `policy`; emit output cleanly and always
+    exit `0` (fail-open so a broken hook never blocks sessions).
   - Unknown target exits `2` with usage on `stderr`.
 - [ ] Add `plugins/dev-team/bin/install-codex` (Python 3 stdlib only, matching `install-agy`'s
       safety standards) with CLI:
@@ -114,4 +114,6 @@ High-level boundaries (approved in design micro-checkpoint):
 - `### codex` model routing defaults and `Under Codex` TPM prose (covered by
   `plan codex-model-routing-and-tpm`).
 - Pi `backend: "codex"` support (covered by `plan pi-codex-backend`).
+- Root README.md Codex installation and status documentation (owned by plan
+  codex-model-routing-and-tpm once codex-plugin-manifest and this slice merge).
 - Installing into the owner's live `~/.codex/` directory.

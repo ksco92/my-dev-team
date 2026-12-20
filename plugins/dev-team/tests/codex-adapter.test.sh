@@ -36,10 +36,13 @@ git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "init
 jq -n --arg d "$repo" '{tool_input:{command:"git status"},cwd:$d}' | "$ADAPTER" merge-gate >/dev/null 2>&1
 check "merge-gate allows safe git status" "$?" "0"
 
+out_file="$TMP/out.txt"
 err_file="$TMP/err.txt"
-jq -n --arg d "$repo" '{tool_input:{command:"git push --force origin main"},cwd:$d}' | "$ADAPTER" merge-gate >/dev/null 2>"$err_file"
+jq -n --arg d "$repo" '{tool_input:{command:"git push --force origin main"},cwd:$d}' | "$ADAPTER" merge-gate >"$out_file" 2>"$err_file"
 check "merge-gate denies force push to main with exit 2" "$?" "2"
-check "merge-gate deny writes reason to stderr" "$(test -s "$err_file" && echo yes || echo no)" "yes"
+check "merge-gate deny writes plain reason to stderr" \
+  "$(grep -q 'merge-gate:' "$err_file" && ! grep -q '^{' "$err_file" && echo yes || echo no)" "yes"
+check "merge-gate deny leaves stdout empty" "$(test ! -s "$out_file" && echo yes || echo no)" "yes"
 
 # Oversized command exceeding Linux MAX_ARG_STRLEN (128 KiB) must fail closed.
 large_payload="$TMP/large-payload.json"
@@ -54,9 +57,41 @@ check "merge-gate oversized deny writes stderr reason" "$(test -s "$err_file" &&
 
 # Assemble attribution trailer at runtime so this file never carries a literal one.
 trailer="Co-Authored-By: Cla""ude <noreply@example.com>"
-jq -n --arg c "git commit -m \"Msg\n\n$trailer\"" --arg d "$repo" '{tool_input:{command:$c},cwd:$d}' | "$ADAPTER" attribution-guard >/dev/null 2>"$err_file"
+jq -n --arg c "git commit -m \"Msg\n\n$trailer\"" --arg d "$repo" '{tool_input:{command:$c},cwd:$d}' | "$ADAPTER" attribution-guard >"$out_file" 2>"$err_file"
 check "attribution-guard denies commit carrying Claude trailer" "$?" "2"
-check "attribution-guard deny writes reason to stderr" "$(grep -c 'attribution-guard' "$err_file")" "1"
+check "attribution-guard deny writes plain reason to stderr" \
+  "$(grep -q 'attribution-guard:' "$err_file" && ! grep -q '^{' "$err_file" && echo yes || echo no)" "yes"
+check "attribution-guard deny leaves stdout empty" "$(test ! -s "$out_file" && echo yes || echo no)" "yes"
+
+# Fake PreToolUse hooks verify stderr-only, plain-stdout-only, and empty-output fallbacks.
+fake_root="$TMP/fake-plugin"
+mkdir -p "$fake_root/hooks"
+cat >"$fake_root/hooks/merge-gate.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "stderr only reason" >&2
+exit 2
+EOF
+chmod +x "$fake_root/hooks/merge-gate.sh"
+PLUGIN_ROOT="$fake_root" "$ADAPTER" merge-gate <<<'{"tool_input":{"command":"git status"}}' >"$out_file" 2>"$err_file"
+check "PreToolUse non-zero stderr-only exits 2" "$?" "2"
+check "PreToolUse stderr-only forwards stderr text" "$(cat "$err_file")" "stderr only reason"
+
+cat >"$fake_root/hooks/merge-gate.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "plain stdout reason"
+exit 1
+EOF
+PLUGIN_ROOT="$fake_root" "$ADAPTER" merge-gate <<<'{"tool_input":{"command":"git status"}}' >"$out_file" 2>"$err_file"
+check "PreToolUse non-zero plain-stdout-only exits 2" "$?" "2"
+check "PreToolUse plain-stdout-only forwards stdout text to stderr" "$(cat "$err_file")" "plain stdout reason"
+
+cat >"$fake_root/hooks/merge-gate.sh" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+PLUGIN_ROOT="$fake_root" "$ADAPTER" merge-gate <<<'{"tool_input":{"command":"git status"}}' >"$out_file" 2>"$err_file"
+check "PreToolUse non-zero empty-output exits 2" "$?" "2"
+check "PreToolUse empty-output emits fallback reason" "$(cat "$err_file")" "codex-hook: blocked by merge-gate"
 
 jq -n --arg d "$repo" '{tool_input:{command:"git commit -m \"Plain msg\""},cwd:$d}' | "$ADAPTER" attribution-guard >/dev/null 2>&1
 check "attribution-guard allows clean commit" "$?" "0"
@@ -81,6 +116,9 @@ check "malformed JSON on PreToolUse fails closed" "$?" "2"
 
 "$ADAPTER" merge-gate </dev/null >/dev/null 2>&1
 check "empty stdin on PreToolUse fails closed" "$?" "2"
+
+printf 'null\n' | "$ADAPTER" merge-gate >/dev/null 2>&1
+check "null JSON stdin on PreToolUse fails closed" "$?" "2"
 
 "$ADAPTER" bogus >/dev/null 2>"$err_file"
 check "unknown adapter target exits 2" "$?" "2"
@@ -375,6 +413,35 @@ ln -s "$TMP/does-not-exist" "$dangling_home/hooks.json"
 "$INSTALLER" --uninstall --codex-home "$dangling_home" >/dev/null 2>&1
 check "uninstall refuses dangling symlink hooks.json" "$?" "2"
 
+# Default $HOME/.codex resolution when CODEX_HOME is unset and --codex-home is omitted.
+"$INSTALLER" --source "$PLUGIN" --skip-plugin >/dev/null
+check "default HOME/.codex install exits 0" "$?" "0"
+check "default HOME/.codex install writes manifest" "$(test -f "$HOME/.codex/.dev-team-codex-manifest.json" && echo yes || echo no)" "yes"
+"$INSTALLER" --uninstall >/dev/null
+check "default HOME/.codex uninstall exits 0" "$?" "0"
+check "default HOME/.codex uninstall removes manifest" "$(test ! -e "$HOME/.codex/.dev-team-codex-manifest.json" && echo yes || echo no)" "yes"
+
+# Pre-existing empty hooks.json ({}) survives install + uninstall on disk.
+empty_hooks_home="$TMP/empty-hooks-home"
+mkdir -p "$empty_hooks_home"
+echo '{}' >"$empty_hooks_home/hooks.json"
+"$INSTALLER" --source "$PLUGIN" --codex-home "$empty_hooks_home" --skip-plugin >/dev/null
+check "install over pre-existing empty hooks.json exits 0" "$?" "0"
+"$INSTALLER" --uninstall --codex-home "$empty_hooks_home" >/dev/null
+check "uninstall after pre-existing empty hooks.json exits 0" "$?" "0"
+check "pre-existing empty hooks.json stays on disk after uninstall" "$(test -f "$empty_hooks_home/hooks.json" && echo yes || echo no)" "yes"
+
+# Manifest path-traversal entries are refused on uninstall without touching external files.
+traversal_home="$TMP/traversal-home"
+mkdir -p "$traversal_home/agents"
+echo "keep" >"$traversal_home/victim.txt"
+cat >"$traversal_home/.dev-team-codex-manifest.json" <<'EOF'
+{"version":1,"agents":["../victim.txt"],"hook_commands":[]}
+EOF
+"$INSTALLER" --uninstall --codex-home "$traversal_home" >/dev/null 2>&1
+check "uninstall refuses manifest path-traversal agent entry" "$?" "2"
+check "path-traversal victim file survives untouched" "$(cat "$traversal_home/victim.txt")" "keep"
+
 # --- Plugin registration with stub codex binary ---
 stub_repo="$TMP/stub-repo"
 stub_src="$stub_repo/plugins/dev-team"
@@ -463,7 +530,10 @@ if [[ -n "$live_codex" ]]; then
   live_home="$TMP/codex-home-live"
   "$INSTALLER" --source "$PLUGIN" --codex-home "$live_home" --skip-plugin >/dev/null
   live_prompt="$TMP/live-prompt.json"
-  if CODEX_HOME="$live_home" "$live_codex" debug prompt-input "hello" >"$live_prompt" 2>/dev/null; then
+  CODEX_HOME="$live_home" "$live_codex" debug prompt-input "hello" >"$live_prompt" 2>/dev/null
+  live_rc=$?
+  check "live codex debug prompt-input exits 0" "$live_rc" "0"
+  if (( live_rc == 0 )); then
     live_ok="$(python3 - "$live_prompt" "$PLUGIN/agents" <<'PY'
 import json, sys
 from pathlib import Path
@@ -474,7 +544,7 @@ missing = [name for name in expected if f"{name}: {{" not in spawn_blob]
 print("ok" if not missing else f"missing:{','.join(missing)}")
 PY
 )"
-    check "live codex debug prompt-input loads all 7 generated agents under spawn_agent" "$live_ok" "ok"
+    check "live codex debug prompt-input loads all generated agents under spawn_agent" "$live_ok" "ok"
   fi
 fi
 

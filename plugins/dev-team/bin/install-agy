@@ -11,10 +11,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+from _installer_common import agent_pointer_lines, parse_frontmatter, write_no_follow
 
 SHARED_LINKS = ("skills", "context", "bin", "templates", "hooks", "README.md")
 GENERATED_FILES = ("plugin.json", "hooks.json")
@@ -74,55 +77,7 @@ HOOKS_MANIFEST: dict[str, object] = {
         ],
     },
 }
-FRONTMATTER_RE = re.compile(r"^---\n(.*?)\n---\n", re.DOTALL)
 PLAIN_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-
-
-def _parse_frontmatter(text: str) -> dict[str, object]:
-    """
-    Parse the minimal YAML frontmatter subset used by plugin agent definitions.
-
-    :param text: full Markdown content of an agent file.
-    :return: dictionary of scalar strings and string lists parsed from frontmatter.
-    """
-    match = FRONTMATTER_RE.match(text)
-
-    if match is None:
-        return {}
-
-    result: dict[str, object] = {}
-    current_list_key: str | None = None
-
-    for raw_line in match.group(1).split("\n"):
-        stripped = raw_line.strip()
-
-        if not stripped or stripped.startswith("#"):
-            continue
-
-        if current_list_key is not None and stripped.startswith("- "):
-            items = result[current_list_key]
-
-            if isinstance(items, list):
-                items.append(stripped[2:].strip().strip("'\""))
-
-            continue
-
-        current_list_key = None
-
-        if ":" not in raw_line:
-            continue
-
-        key, val = raw_line.split(":", 1)
-        key = key.strip()
-        val = val.strip()
-
-        if not val:
-            result[key] = []
-            current_list_key = key
-        else:
-            result[key] = val.strip("'\"")
-
-    return result
 
 
 def _map_tools(raw_tools: object) -> list[str]:
@@ -196,11 +151,10 @@ def _render_agent_stub(agent_path: Path, source: Path) -> str:
     :param source: resolved path to ``plugins/dev-team``.
     :return: Antigravity-compatible Markdown content with translated frontmatter and pointer body.
     """
-    meta = _parse_frontmatter(agent_path.read_text(encoding="utf-8"))
+    meta = parse_frontmatter(agent_path.read_text(encoding="utf-8"))
     name = str(meta.get("name") or agent_path.stem)
     description = str(meta.get("description") or f"Subagent for {name}.")
     tools = _map_tools(meta.get("tools"))
-    skills = meta.get("skills")
     tools_inline = ", ".join(tools)
     formatted_name = name if PLAIN_NAME_RE.fullmatch(name) else json.dumps(name)
 
@@ -213,37 +167,10 @@ def _render_agent_stub(agent_path: Path, source: Path) -> str:
         f"tools: [{tools_inline}]",
         "---",
         "",
-        f"Plugin root (`CLAUDE_PLUGIN_ROOT`): `{source}`",
-        "",
-        f"Read `{agent_path}` now and follow every instruction verbatim, resolving `${{CLAUDE_PLUGIN_ROOT}}` to `{source}`.",
+        *agent_pointer_lines(agent_path, source, meta.get("skills")),
     ]
 
-    if isinstance(skills, list) and skills:
-        skill_paths = ", ".join(f"`{source / 'skills' / skill / 'SKILL.md'}`" for skill in skills)
-        lines.extend(["", f"Preloaded skill(s): read {skill_paths} before starting."])
-
     return "\n".join(lines) + "\n"
-
-
-def _write_no_follow(path: Path, content: str) -> None:
-    """
-    Write UTF-8 text to ``path`` without following symlinks.
-
-    :param path: destination regular file path.
-    :param content: UTF-8 string content to write.
-    :raises RuntimeError: when ``path`` is a symlink or directory.
-    """
-    if path.is_symlink():
-        raise RuntimeError(f"refusing to write through symlink: {path}.")
-
-    if path.is_dir():
-        raise RuntimeError(f"refusing to overwrite directory with file: {path}.")
-
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags, 0o644)
-
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(content)
 
 
 def _validate_install_target(target: Path, agent_names: list[str]) -> None:
@@ -323,8 +250,8 @@ def install(source: Path, target: Path) -> None:
 
             dst.symlink_to(src_entry)
 
-    _write_no_follow(target / "plugin.json", json.dumps(manifest, indent=2) + "\n")
-    _write_no_follow(target / "hooks.json", json.dumps(HOOKS_MANIFEST, indent=2) + "\n")
+    write_no_follow(target / "plugin.json", json.dumps(manifest, indent=2) + "\n")
+    write_no_follow(target / "hooks.json", json.dumps(HOOKS_MANIFEST, indent=2) + "\n")
 
     agents_dst = target / "agents"
 
@@ -337,13 +264,13 @@ def install(source: Path, target: Path) -> None:
     for agent_src in agent_sources:
         expected_agents.add(agent_src.name)
         stub = _render_agent_stub(agent_src, resolved_source)
-        _write_no_follow(agents_dst / agent_src.name, stub)
+        write_no_follow(agents_dst / agent_src.name, stub)
 
     for existing in list(agents_dst.glob("*.md")):
         if existing.name not in expected_agents and not existing.is_symlink():
             existing.unlink()
 
-    _write_no_follow(target / MARKER_FILE, f"{resolved_source}\n")
+    write_no_follow(target / MARKER_FILE, f"{resolved_source}\n")
 
 
 def uninstall(target: Path) -> None:

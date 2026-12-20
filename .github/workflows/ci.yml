@@ -46,7 +46,7 @@ jobs:
           shellcheck "${scripts[@]}"
 
       - name: Syntax-check Python plugin scripts
-        run: python3 -m py_compile plugins/dev-team/bin/preflight-scan plugins/dev-team/bin/install-agy plugins/dev-team/bin/install-codex
+        run: python3 -m py_compile plugins/dev-team/bin/_installer_common.py plugins/dev-team/bin/preflight-scan plugins/dev-team/bin/install-agy plugins/dev-team/bin/install-codex
 
       - name: Check Markdown formatting
         run: git ls-files -z '*.md' | xargs -0 npx --yes prettier@3.6.2 --check

@@ -59,9 +59,7 @@ run_pre_tool_use() {
 
 run_subagent_stop() {
   local script="$ROOT/hooks/verdict-guard.sh"
-  if ! command -v jq >/dev/null 2>&1 || [[ ! -x "$script" ]]; then
-    exit 0
-  fi
+  [[ -x "$script" ]] || exit 0
   exec "$script"
 }
 
