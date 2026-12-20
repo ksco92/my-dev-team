@@ -81,7 +81,7 @@ and `audit` makes the research workflow portable across Pi, Antigravity, Codex, 
 - [x] All non-eval local checks in `AGENTS.md` pass (`claude plugin validate --strict` on both
       manifests, `shellcheck`, `python3 -m py_compile`, `prettier@3.6.2 --check`, all 11 test
       scripts, `lesson-lint`) plus
-      `plugins/dev-team/bin/preflight-scan --scope=diff --base     origin/main`.
+      `plugins/dev-team/bin/preflight-scan --scope=diff --base origin/main`.
 - [x] `README.md` stays <= 250 lines with 0 broken links and low em-dash density (`AI011` clean).
 - [x] `plugins/dev-team/bin/lesson-lint` passes cleanly on
       `plugins/dev-team/skills/deep-research/SKILL.md`.

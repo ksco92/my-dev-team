@@ -27,7 +27,7 @@ evidence-backed answer.
   verified fact, and state what could not be confirmed under Gaps.
 - You may follow `${CLAUDE_PLUGIN_ROOT}/skills/deep-research/SKILL.md` for single-axis grounding and
   adversarial primary-source verification while remaining a read-only leaf worker (never spawn
-  subagents or write files).
+  subagents).
 
 ## Output format
 
