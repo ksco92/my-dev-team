@@ -46,7 +46,7 @@ jobs:
           shellcheck "${scripts[@]}"
 
       - name: Syntax-check Python plugin scripts
-        run: python3 -m py_compile plugins/dev-team/bin/preflight-scan plugins/dev-team/bin/install-agy
+        run: python3 -m py_compile plugins/dev-team/bin/preflight-scan plugins/dev-team/bin/install-agy plugins/dev-team/bin/install-codex
 
       - name: Check Markdown formatting
         run: git ls-files -z '*.md' | xargs -0 npx --yes prettier@3.6.2 --check
@@ -71,6 +71,9 @@ jobs:
 
       - name: Test Antigravity adapter and installer
         run: bash plugins/dev-team/tests/agy-adapter.test.sh
+
+      - name: Test Codex adapter and installer
+        run: bash plugins/dev-team/tests/codex-adapter.test.sh
 
       - name: Test Pi adapter
         run: bash plugins/dev-team/tests/pi-adapter.test.sh
