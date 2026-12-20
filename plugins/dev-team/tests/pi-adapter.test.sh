@@ -75,6 +75,26 @@ EOF
 git -C "$SUBDIR_GIT_REPO" add DEV_PROCESS.md
 git -C "$SUBDIR_GIT_REPO" -c user.name=t -c user.email=t@t commit -q -m "add process"
 
+PI_GIT_REPO="$TMP/pi-git-repo"
+mkdir -p "$PI_GIT_REPO"
+git -C "$PI_GIT_REPO" init -q -b main
+cat >"$PI_GIT_REPO/DEV_PROCESS.md" <<'EOF'
+---
+tracker: none
+---
+
+## Models
+
+### pi
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| standard-gates | neon | high | pi |
+| top-gates | neon | high | pi |
+EOF
+git -C "$PI_GIT_REPO" add DEV_PROCESS.md
+git -C "$PI_GIT_REPO" -c user.name=t -c user.email=t@t commit -q -m "add pi process"
+
 STUB_BIN="$TMP/stubs"
 mkdir -p "$STUB_BIN"
 
@@ -205,6 +225,7 @@ const {
   PLUGIN,
   TEST_REPO,
   SUBDIR_GIT_REPO,
+  PI_GIT_REPO,
   TMP,
   STUB_BIN,
   CACHE_PLUGIN,
@@ -942,12 +963,36 @@ await test("run_agent (pi) fails closed on mismatched model, effort, backend, ro
       if (prevProjDir === undefined) delete process.env.CLAUDE_PROJECT_DIR;
       else process.env.CLAUDE_PROJECT_DIR = prevProjDir;
     }
+
+    const prevGitDir = process.env.GIT_DIR;
+    const prevGitWorkTree = process.env.GIT_WORK_TREE;
+    process.env.GIT_DIR = path.join(PI_GIT_REPO, ".git");
+    process.env.GIT_WORK_TREE = PI_GIT_REPO;
+    try {
+      const gitIsolated = await callAgent(
+        {
+          agent: "pr-reviewer",
+          backend: "pi",
+          model: "neon",
+          effort: "high",
+          prompt: "Review",
+        },
+        undefined,
+        path.join(SUBDIR_GIT_REPO, "packages", "app"),
+      );
+      assert.equal(gitIsolated.details.authoritative, false);
+      assert.ok(gitIsolated.content[0].text.startsWith("[SELF-CHECK ONLY - NON-AUTHORITATIVE:"));
+    } finally {
+      if (prevGitDir === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = prevGitDir;
+      if (prevGitWorkTree === undefined) delete process.env.GIT_WORK_TREE;
+      else process.env.GIT_WORK_TREE = prevGitWorkTree;
+    }
   });
 });
 
 await test("run_agent (pi) anchors authority to trusted session cwd and git root, ignoring untrusted params.cwd", async () => {
   await withStubEnv("PI", "stub-pi-cwd-anchor", { PI_STUB_STDOUT: prPass, PI_STUB_EXIT: "0" }, async () => {
-    // Untrusted params.cwd probe with Backend: pi must not override session cwd with Backend: claude.
     const probeRes = await callAgent(
       {
         agent: "pr-reviewer",
@@ -962,7 +1007,6 @@ await test("run_agent (pi) anchors authority to trusted session cwd and git root
     assert.equal(probeRes.details.authoritative, false);
     assert.ok(probeRes.content[0].text.startsWith("[SELF-CHECK ONLY - NON-AUTHORITATIVE:"));
 
-    // Subdirectory session cwd must resolve the git root's DEV_PROCESS.md rather than falling back to default.
     const subdirRes = await callAgent(
       {
         agent: "pr-reviewer",
@@ -993,7 +1037,6 @@ await test("run_agent (pi) prevents repo DEV_PROCESS.md from weakening ~/.claude
   };
 
   await withStubEnv("PI", "stub-pi-home-floor", { PI_STUB_STDOUT: prPass, PI_STUB_EXIT: "0" }, async () => {
-    // Machine tier requires claude; repo tier setting pi/inherit cannot elevate authority.
     await withCustomHome(
       "home-claude-gates",
       formatModelsDoc(["| standard-gates | sonnet | medium | claude |", "| top-gates | opus | high | claude |"]),
@@ -1008,7 +1051,6 @@ await test("run_agent (pi) prevents repo DEV_PROCESS.md from weakening ~/.claude
       },
     );
 
-    // Machine tier pins neon + high; repo tier loosening to inherit cannot allow a weaker model or effort.
     await withCustomHome(
       "home-neon-high",
       formatModelsDoc(["| standard-gates | neon | high | pi |", "| top-gates | neon-top | xhigh | pi |"]),
@@ -1031,10 +1073,9 @@ await test("run_agent (pi) prevents repo DEV_PROCESS.md from weakening ~/.claude
       },
     );
 
-    // Machine tier without ## Models still lets a repo configure authoritative Pi gates.
     await withCustomHome("home-no-models", "---\ntracker: none\n---\n\n## Tracker: none\n", async () => {
       const res = await callAgent(
-        { agent: "pr-reviewer", backend: "pi", model: "neon", effort: "high", prompt: "Review" },
+        { agent: "pr-reviewer", backend: "pi", model: "neon-top", effort: "xhigh", prompt: "Review" },
         undefined,
         piExplicitRepo,
       );
@@ -1073,7 +1114,6 @@ await test("run_agent (pi) resolves gate authority before spawning so mid-run DE
       assert.equal(firstRes.details.authoritative, false);
       assert.ok(firstRes.content[0].text.startsWith("[SELF-CHECK ONLY - NON-AUTHORITATIVE:"));
 
-      // Confirm the overwritten file itself would have matched if evaluated post-spawn.
       delete process.env.PI_STUB_WRITE_FILE;
       delete process.env.PI_STUB_WRITE_CONTENT;
       const secondRes = await callAgent(
@@ -1246,6 +1286,7 @@ node_out="$(
   PLUGIN="$PLUGIN" \
   TEST_REPO="$TEST_REPO" \
   SUBDIR_GIT_REPO="$SUBDIR_GIT_REPO" \
+  PI_GIT_REPO="$PI_GIT_REPO" \
   TMP="$TMP" \
   STUB_BIN="$STUB_BIN" \
   CACHE_PLUGIN="$CACHE_PLUGIN" \

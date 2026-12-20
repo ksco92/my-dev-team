@@ -23,10 +23,9 @@ that run SOTA models directly (e.g., Neon via Pi/LiteLLM) or use effort-tiered m
   - Allowlisted values: `"off"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`
     (trimmed, rejected with a clear error if invalid or flag-like).
   - Forward `effort` across all three backends in `buildBackendInvocation`:
-    - `backend: "pi"` -> `["--thinking", effort]` (ASSUMPTION verified against Pi docs: `pi` CLI
-      accepts `--thinking <level>` with `off|minimal|low|medium|high|xhigh|max`).
-    - `backend: "claude"` -> `["--effort", effort]` (verified via `claude --help`).
-    - `backend: "agy"` -> `["--effort", effort]` (verified via `agy --help`).
+    - `backend: "pi"` -> `["--thinking", effort]`
+    - `backend: "claude"` -> `["--effort", effort]`
+    - `backend: "agy"` -> `["--effort", effort]`
   - Treat `model: "inherit"` on `backend: "pi"` and `backend: "agy"` as omitting `--model` (matching
     `dev-process-contract.md`'s `inherit` semantics); on `backend: "claude"`, reject `"inherit"`
     (explicit alias required).
@@ -74,7 +73,7 @@ that run SOTA models directly (e.g., Neon via Pi/LiteLLM) or use effort-tiered m
     and caching them per `cwd`.
   - `effort` validation (valid levels accepted, invalid/flag-like/non-string rejected) and CLI flag
     forwarding (`--thinking` on `pi`, `--effort` on `claude` and `agy`).
-  - `haiku` allowed for `implementer` on `claude` backend and rejected for `security-reviewer`.
+  - `haiku` allowed for `implementer` on `claude` backend and rejected for all five review gates.
   - Config-driven authoritative Pi gates:
     - Authoritative (`authoritative: true`, no `SELF_CHECK_BANNER`) when `DEV_PROCESS.md` configures
       `pi` for `standard-gates`/`top-gates` with matching explicit model (e.g., `neon`) or

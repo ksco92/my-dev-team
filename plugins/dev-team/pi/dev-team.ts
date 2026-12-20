@@ -583,29 +583,27 @@ async function resolveGateAuthoritative(
   const homeModelsFile = process.env.HOME ? path.join(process.env.HOME, ".claude", "DEV_PROCESS.md") : undefined;
   if (!homeModelsFile || !fs.existsSync(homeModelsFile)) return true;
 
-  const activePathRes = await runCommand(devProcessPath, ["models-path"], {
-    cwd: defaultCwd,
-    env: dpEnv,
-    timeoutMs: HOOK_TIMEOUT_MS,
-    signal,
-  });
-  if (activePathRes.aborted || activePathRes.errorCode || activePathRes.timedOut || activePathRes.exitCode !== 0) {
-    return false;
-  }
-  if (path.resolve(activePathRes.stdout.trim()) === path.resolve(homeModelsFile)) return true;
+  const queryModelsPath = async (cwd: string, extraArgs: readonly string[]): Promise<string | undefined> => {
+    const res = await runCommand(devProcessPath, ["models-path", ...extraArgs], {
+      cwd,
+      env: dpEnv,
+      timeoutMs: HOOK_TIMEOUT_MS,
+      signal,
+    });
+    if (res.aborted || res.errorCode || res.timedOut || res.exitCode !== 0) return undefined;
+    const out = res.stdout.trim();
+    return out ? path.resolve(out) : undefined;
+  };
+
+  const resolvedHome = path.resolve(homeModelsFile);
+  const activeModelsPath = await queryModelsPath(defaultCwd, []);
+  if (!activeModelsPath) return false;
+  if (activeModelsPath === resolvedHome) return true;
 
   const tier2Dir = path.join(pluginRoot, "context");
-  if (!fs.existsSync(tier2Dir)) return false;
-  const machinePathRes = await runCommand(devProcessPath, ["models-path", "--repo", tier2Dir], {
-    cwd: tier2Dir,
-    env: dpEnv,
-    timeoutMs: HOOK_TIMEOUT_MS,
-    signal,
-  });
-  if (machinePathRes.aborted || machinePathRes.errorCode || machinePathRes.timedOut || machinePathRes.exitCode !== 0) {
-    return false;
-  }
-  if (path.resolve(machinePathRes.stdout.trim()) !== path.resolve(homeModelsFile)) return true;
+  const machineModelsPath = await queryModelsPath(tier2Dir, ["--repo", tier2Dir]);
+  if (!machineModelsPath) return false;
+  if (machineModelsPath !== resolvedHome) return true;
   return matchesPiGateRole(devProcessPath, tier2Dir, ["--repo", tier2Dir], dpEnv, roles, params, signal);
 }
 
