@@ -86,13 +86,13 @@ git clone https://github.com/ksco92/my-dev-team
 ./my-dev-team/plugins/dev-team/bin/install-codex
 ```
 
-`install-codex` generates `$CODEX_HOME/agents/*.toml`, merges dev-team hooks into
-`$CODEX_HOME/hooks.json` (wired through `hooks/codex-hook.sh`), and registers `dev-team@ksco92` for
-the ChatGPT macOS app / Codex Plugins UI via
+`install-codex` generates `$CODEX_HOME/agents/*.toml` (`$CODEX_HOME` defaults to `~/.codex`), merges
+dev-team hooks into `$CODEX_HOME/hooks.json` (wired through `hooks/codex-hook.sh`), and registers
+`dev-team@ksco92` for the ChatGPT macOS app / Codex Plugins UI via
 [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json) and
 [`plugins/dev-team/.codex-plugin/plugin.json`](plugins/dev-team/.codex-plugin/plugin.json). Approve
-the merged hooks via `/hooks` inside Codex. Flags: `--codex-home <dir>`, `--skip-plugin`, and
-`--uninstall`.
+the merged hooks via `/hooks` inside Codex. Flags: `--codex-home <dir>`, `--codex-bin <path>`,
+`--source <dir>`, `--skip-plugin`, and `--uninstall`.
 
 ## Usage
 
@@ -150,13 +150,13 @@ gated change; a file whose section is absent or reads `Not allowed.` keeps the m
 All five gates run in parallel on every PR head (narrowable per repository via the optional `gates:`
 frontmatter key in `DEV_PROCESS.md`), and any finding at any severity blocks merge:
 
-| Gate              | Agent                                                                            | Checks                                                                                                                             |
-| ----------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `pr-reviewer`     | [`pr-reviewer.md`](plugins/dev-team/agents/pr-reviewer.md)                       | Acceptance criteria, diff correctness, bugs, and test coverage.                                                                    |
-| `code-health`     | [`code-health-reviewer.md`](plugins/dev-team/agents/code-health-reviewer.md)     | Code economy, YAGNI, comment/docstring budget, and structural followability.                                                       |
-| `oss-reviewer`    | [`oss-readiness-reviewer.md`](plugins/dev-team/agents/oss-readiness-reviewer.md) | Open-source readiness, license/manifest signals, and structural AI tells.                                                          |
-| `security-review` | [`security-reviewer.md`](plugins/dev-team/agents/security-reviewer.md)           | Vulnerability and untrusted-input audit on the PR diff (`security-review` skill; always runs at `top-gates`; Opus on Claude Code). |
-| `readme-writer`   | [`readme-reviewer.md`](plugins/dev-team/agents/readme-reviewer.md)               | README drift, structure, quickstart verification, and manifest triple-match.                                                       |
+| Gate              | Agent                                                                            | Checks                                                                                                                                                                        |
+| ----------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pr-reviewer`     | [`pr-reviewer.md`](plugins/dev-team/agents/pr-reviewer.md)                       | Acceptance criteria, diff correctness, bugs, and test coverage.                                                                                                               |
+| `code-health`     | [`code-health-reviewer.md`](plugins/dev-team/agents/code-health-reviewer.md)     | Code economy, YAGNI, comment/docstring budget, and structural followability.                                                                                                  |
+| `oss-reviewer`    | [`oss-readiness-reviewer.md`](plugins/dev-team/agents/oss-readiness-reviewer.md) | Open-source readiness, license/manifest signals, and structural AI tells.                                                                                                     |
+| `security-review` | [`security-reviewer.md`](plugins/dev-team/agents/security-reviewer.md)           | Vulnerability and untrusted-input audit on the PR diff (`security-review` skill on Claude Code; direct diff audit on Codex; always runs at `top-gates`; Opus on Claude Code). |
+| `readme-writer`   | [`readme-reviewer.md`](plugins/dev-team/agents/readme-reviewer.md)               | README drift, structure, quickstart verification, and manifest triple-match.                                                                                                  |
 
 ## Verdict guard
 
@@ -169,11 +169,12 @@ the orchestrator verifies the same verdict block before calling `gate-ledger rec
 closed with `verdictValid: false` when output is empty or `jq` is absent on `PATH`), reports
 `verdictValid`, and prepends a violation banner when invalid. Under Codex, `install-codex` registers
 `SubagentStop` via `codex-hook.sh verdict-guard` in `$CODEX_HOME/hooks.json`; when hooks are not
-trusted, the orchestrator verifies the verdict block before calling `gate-ledger record`. The block
-is the one the five reviewer agent files under
-[`plugins/dev-team/agents/`](plugins/dev-team/agents/) require. Under Claude Code's `SubagentStop`
-hook, [`plugins/dev-team/hooks/verdict-guard.sh`](plugins/dev-team/hooks/verdict-guard.sh) needs
-`jq` and does nothing without it; the exact patterns are defined in that script.
+active or trusted, the orchestrator verifies the verdict block before calling `gate-ledger record`.
+The block is the one the five reviewer agent files under
+[`plugins/dev-team/agents/`](plugins/dev-team/agents/) require. Under Claude Code's and Codex's
+`SubagentStop` hooks,
+[`plugins/dev-team/hooks/verdict-guard.sh`](plugins/dev-team/hooks/verdict-guard.sh) needs `jq` and
+does nothing without it; the exact patterns are defined in that script.
 
 ## Preflight scan
 

@@ -122,8 +122,7 @@ Codex exposes no floating model aliases, so the built-in default uses `inherit` 
 ## 6. Codex mixed-model override (stays on `codex`)
 
 Replace `<fast-codex-model>` and `<strong-codex-model>` with model slugs enabled in your Codex
-account, and pass `fork_turns="none"` in `spawn_agent` whenever setting `model` or
-`reasoning_effort`:
+account:
 
 ```markdown
 ## Models
