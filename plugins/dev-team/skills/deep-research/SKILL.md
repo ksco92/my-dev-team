@@ -19,16 +19,15 @@ long-running state to a blackboard directory when requested.
 2. **Decompose and fan out `researcher` workers.** Split the question into 3 to 5 independent axes
    and dispatch parallel `researcher` workers using the active harness's delegation tool, routing
    `(Model, Effort, Backend)` from the active harness's `## Models` `high` row (stay in harness
-   unless `Backend` names another; see `plugins/dev-team/skills/tpm/SKILL.md`, Phase 4 delegation
-   rules, for slot and model-passing rules). Require each worker to return a cited brief within
+   unless `Backend` names another; see `skills/tpm/SKILL.md`, Phase 4 delegation rules, for Codex
+   slot and model-passing rules). Require each worker to return a cited brief within
    `researcher.md`'s output-format cap so raw papers, pages, and logs stay out of the main context.
    - **Pi:** `run_agent(agent="researcher", async=true, ...)` for parallel workers, collecting
      results with `manage_agents` (omit `model` when `inherit`).
    - **Antigravity:** `invoke_subagent(TypeName="researcher", Model=<high row>)` in parallel
      (passing `Model="inherit"` when the row is `inherit`).
-   - **Codex:** `spawn_agent(agent_type="researcher", ...)` in parallel with `fork_turns="none"`
-     when setting `model` or `reasoning_effort` (omitting `model` when `inherit`), collecting
-     results with `wait_agent`.
+   - **Codex:** `spawn_agent(agent_type="researcher", ...)` in parallel, collecting results with
+     `wait_agent`.
    - **Claude Code:** `Agent(subagent_type="researcher", ...)` in parallel (plugin skill invoked as
      `/dev-team:deep-research`).
    - **Single-axis leaf mode:** When a `researcher` worker reads this skill for one assigned axis,
