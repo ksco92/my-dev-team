@@ -142,10 +142,10 @@ group's file or section, and the loader line that must name it. The owner choose
 
 Also measure the **total-phase context budget**: sum the byte size of every file loaded
 unconditionally at the same moment (Phase 4: `briefing.md` + `fix-briefs.md` + `operations.md`;
-Phase 5: `gates.md` + `findings.md` + `review-probes.md` + `mutation-probes.md`). Splitting one list
-into sibling files that load together does not reduce context load; keep unconditional load per
-phase under ~18 KB by gating topic files on triggers, folding overlapping bullets, or moving checks
-into deterministic linters and `preflight-scan`.
+Phase 5: `gates.md` + `findings.md` + `review-probes.md`). Splitting one list into sibling files
+that load together does not reduce context load; keep unconditional load per phase under ~18 KB by
+gating topic files on triggers, folding overlapping bullets, or moving checks into deterministic
+linters and `preflight-scan`.
 
 ## 6. Report and land
 

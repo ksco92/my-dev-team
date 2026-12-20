@@ -8,11 +8,13 @@ to read this first; it is binding unless the agent file or a project override co
 
 Read and run the head in a reviewer probe (the process file's Reviewer probe operation); a reviewer
 removes only what it created, and removes it and finishes every tool call before writing the
-verdict, which is the last text it emits. Use the probe as given: never clone into it or check out
-another revision inside it, and never run a checkout or switch in the live checkout. A guarded
-command that a probe shows without running it is spelled as a word no lookup resolves (`git_`,
-`GIT_CMD`), never as a case variant such as `GIT`: a case-insensitive filesystem runs the real
-binary, and the merge gate matches the lowercase word only.
+verdict, which is the last text it emits. Give each scratch probe a directory name unique to your
+run (`<gate>-<pr>-<random suffix>`), and remove only that path, never a sibling under the same gates
+directory, which belongs to a concurrent reviewer. Use the probe as given: never clone into it or
+check out another revision inside it, and never run a checkout or switch in the live checkout. A
+guarded command that a probe shows without running it is spelled as a word no lookup resolves
+(`git_`, `GIT_CMD`), never as a case variant such as `GIT`: a case-insensitive filesystem runs the
+real binary, and the merge gate matches the lowercase word only.
 
 ## Diffing a PR whose base has moved
 
@@ -60,4 +62,5 @@ database) without overriding the target, never mutates a fallback so it points a
 then runs it, never pipes a live command through `head` or `tail`, never stops a server by command
 pattern rather than by the pid it recorded at start, and never edits system or user configuration to
 make a check pass; a check the machine cannot run is reported as an environment limit and verified
-another way.
+another way. A gate reads a ticket body whole through the Read ticket operation, never through
+`head -N`; a truncated read reports a recorded accepted risk as missing.

@@ -270,10 +270,6 @@ instead.
 - A PR body is public content: describe shortcuts in plain prose and never name the marker
   convention (`ponytail:`) or any template heading such as "Proposed learned pattern" there; those
   belong only in code comments and in your final report to the caller.
-- After every fix round on a Python test file, run a duplicate-definition scan
-  (`grep -E '^def test_' | sort | uniq -d`) and compare the collected count with the definition
-  count; a re-appended block silently shadows the fixed copy and revives the defective one while the
-  suite stays green.
 - A module that ports code from another open-source project carries one attribution line (upstream,
   version read, license id) and the repo keeps a NOTICE file listing every such source.
 - On macOS, `git grep -E` ignores `\b`; verify an acceptance grep with plain `grep -rniE` on
@@ -317,12 +313,13 @@ instead.
   memory watchdog on the probe's own PID; on macOS that is `perl -e 'alarm N; exec @ARGV'` plus an
   RSS poll, since `timeout` does not exist. The first hostile value is a small multiple of the real
   limit, never a power-of-two extreme.
-- A scratch reviewer probe (Reviewer probe operation) is yours only if you created it: give it a
-  directory name unique to your run (`<gate>-<pr>-<random suffix>`), and remove only that path,
-  never a sibling under the same gates directory, which belongs to a concurrent reviewer.
 - Never background a heavy job with a shell `&` inside a tool call: it outlives the call invisibly
   and an empty log looks like a clean exit. Use the tool's own background mode, and `ps` for an
   orphaned earlier attempt before relaunching anything that takes minutes.
 - A fix push that re-measures anything re-syncs every sentence that cited the previous figure:
   before committing, grep README, the perf READMEs and the module docs for each old number and
   ratio, and trace each new one to a row in the generated report at the same head.
+- In unit tests for binary-resolution fallback chains that include a real host app-bundle path,
+  inject the fallback path (not only the platform name) and unset override env vars at test startup,
+  so every branch runs deterministically across OSes and a broken `PATH` lookup cannot spawn the
+  live host binary.

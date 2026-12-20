@@ -73,8 +73,6 @@ Read before the first gate of a run.
   re-measures every number, grep result and "prints nothing" claim the PR body quotes at each fix
   head and after each rebase in its report, and the orchestrator re-measures them before the gate
   round.
-- A gate reads a ticket body whole through the Read ticket operation, never through `head -N`; a
-  truncated read reports a recorded accepted risk as missing.
 - A gate result that lacks the verdict block is void until the gate resends it; the `SubagentStop`
   hook asks the gate once. Stop a gate whose transcript has not advanced for twenty minutes on its
   final cleanup command, remove its probe yourself, and relaunch it at the same head.
