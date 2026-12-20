@@ -11,7 +11,8 @@ See the root README for what this repo is.
 - `package.json`, the native Pi package manifest exposing the Pi extension and skills.
 - `plugins/dev-team/.claude-plugin/`, the plugin manifest.
 - `plugins/dev-team/.codex-plugin/`, the Codex plugin manifest.
-- `plugins/dev-team/skills/`, the TPM, PM, audit, lessons, and three review-gate skills.
+- `plugins/dev-team/skills/`, the TPM, PM, deep-research, audit, lessons, and three review-gate
+  skills.
 - `plugins/dev-team/agents/`, the implementer, reviewer, cold-reader, and researcher agent
   definitions.
 - `plugins/dev-team/context/`, the stack guides, TPM procedure references, harness policy,
