@@ -195,11 +195,11 @@ check "provider/model without effort is accepted" \
   "$(jq -r '.gates["oss-reviewer"].model' "$GATE_LEDGER_ROOT/model__fmt/1.json")" "litellm/kimi-k3"
 check "3-segment provider/model is accepted" \
   "$(jq -r '.gates["security-review"].model' "$GATE_LEDGER_ROOT/model__fmt/1.json")" "openrouter/meta-llama/llama-3.3"
-for effort in off minimal low xhigh max; do
+for effort in off minimal low xhigh max ultra; do
   check "valid effort '$effort' is accepted" \
     "$("$GL" record model/fmt 2 pr-reviewer PASS 0 hm2 "opus@$effort" >/dev/null 2>&1; echo $?)" "0"
 done
-for bad_model in "opus@bogus" "opus@" "opus@HIGH" "opus@high " "/litellm/kimi-k3" "litellm/kimi-k3/" "a//b" "opus@high@low"; do
+for bad_model in "opus@bogus" "opus@" "opus@HIGH" "opus@ULTRA" "opus@high " "/litellm/kimi-k3" "litellm/kimi-k3/" "a//b" "opus@high@low"; do
   check "invalid model '$bad_model' exits 2" \
     "$("$GL" record model/fmt 1 readme-writer PASS 0 hm1 "$bad_model" >/dev/null 2>&1; echo $?)" "2"
 done

@@ -1,7 +1,7 @@
 /**
  * Pi extension adapter for the dev-team plugin.
  * Delegates session context and bash guards to plugins/dev-team/hooks/*.sh and
- * registers the run_agent tool over pi, claude, and agy backends.
+ * registers the run_agent tool over pi, claude, agy, and codex backends.
  */
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -28,15 +28,16 @@ type CanonicalAgent = (typeof CANONICAL_AGENTS)[number];
 const REVIEW_GATES: ReadonlySet<string> = new Set(REVIEW_GATES_LIST);
 const READ_ONLY_AGENTS: ReadonlySet<string> = new Set([...REVIEW_GATES_LIST, "cold-reader"]);
 
-const BACKENDS = ["pi", "claude", "agy"] as const;
+const BACKENDS = ["pi", "claude", "agy", "codex"] as const;
 type Backend = (typeof BACKENDS)[number];
 
 const CLAUDE_MODEL_ALIASES_LIST = ["haiku", "sonnet", "opus", "fable"] as const;
 const CLAUDE_MODEL_ALIASES: ReadonlySet<string> = new Set(CLAUDE_MODEL_ALIASES_LIST);
-const EFFORT_LEVELS_LIST = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const EFFORT_LEVELS_LIST = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
 type EffortLevel = (typeof EFFORT_LEVELS_LIST)[number];
 const EFFORT_LEVELS: ReadonlySet<string> = new Set(EFFORT_LEVELS_LIST);
 const WRITE_TOOLS_CLAUDE: ReadonlySet<string> = new Set(["Edit", "MultiEdit", "Write"]);
+const CODEX_MACOS_BUNDLED_BIN = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex";
 
 const PI_TOOL_MAP: Readonly<Record<string, readonly string[]>> = {
   Read: ["read"],
@@ -55,7 +56,7 @@ const MAX_AGENT_TIMEOUT_SECONDS = 3_600;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 
 const SELF_CHECK_BANNER =
-  "[SELF-CHECK ONLY - NON-AUTHORITATIVE: Do NOT record in gate-ledger; re-run without selfCheck using a configured gate model/effort (or claude/agy backend) for authoritative merge-gate verdicts.]";
+  "[SELF-CHECK ONLY - NON-AUTHORITATIVE: Do NOT record in gate-ledger; re-run without selfCheck using a configured gate model/effort (or claude/agy/codex backend) for authoritative merge-gate verdicts.]";
 
 const RUN_AGENT_SCHEMA = {
   type: "object",
@@ -71,7 +72,7 @@ const RUN_AGENT_SCHEMA = {
       type: "string",
       enum: [...BACKENDS],
       description:
-        'Execution backend ("pi", "claude", or "agy"). Required for review-gate agents; defaults to "pi" for implementer and cold-reader.',
+        'Execution backend ("pi", "claude", "agy", or "codex"). Required for review-gate agents; defaults to "pi" for implementer and cold-reader.',
     },
     prompt: {
       type: "string",
@@ -83,7 +84,7 @@ const RUN_AGENT_SCHEMA = {
     },
     model: {
       type: "string",
-      description: `Optional model override. For backend "claude", alias-only (${CLAUDE_MODEL_ALIASES_LIST.map((a) => `"${a}"`).join(", ")}); "inherit" omits --model on "pi" and "agy".`,
+      description: `Optional model override. For backend "claude", alias-only (${CLAUDE_MODEL_ALIASES_LIST.map((a) => `"${a}"`).join(", ")}); "inherit" omits --model on "pi", "agy", and "codex".`,
     },
     effort: {
       type: "string",
@@ -174,11 +175,23 @@ function isExecutableFile(filePath: string): boolean {
   }
 }
 
-function hasJqOnPath(pathEnv: string | undefined): boolean {
+function hasExecutableOnPath(pathEnv: string | undefined, name: string): boolean {
   for (const dir of (pathEnv ?? "").split(path.delimiter)) {
-    if (dir && isExecutableFile(path.join(dir, "jq"))) return true;
+    if (dir && isExecutableFile(path.join(dir, name))) return true;
   }
   return false;
+}
+
+export function resolveCodexBinary(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+  bundledBin: string = CODEX_MACOS_BUNDLED_BIN,
+): string {
+  const override = env.CODEX_BIN?.trim();
+  if (override) return override;
+  if (hasExecutableOnPath(env.PATH, "codex")) return "codex";
+  if (platform === "darwin" && isExecutableFile(bundledBin)) return bundledBin;
+  return "codex";
 }
 
 function collectStream(stream: NodeJS.ReadableStream | null): () => string {
@@ -460,15 +473,42 @@ function buildClaudeInvocation(
   };
 }
 
+function buildCodexInvocation(
+  params: ValidatedRunAgentParams,
+  explicitModel: string | undefined,
+  assembledPrompt: string,
+  env: NodeJS.ProcessEnv,
+): { binary: string; args: string[]; stdin: string } {
+  return {
+    binary: resolveCodexBinary(env),
+    args: [
+      "exec",
+      "--sandbox",
+      READ_ONLY_AGENTS.has(params.agent) ? "read-only" : "workspace-write",
+      "--ephemeral",
+      "--color",
+      "never",
+      ...(explicitModel ? ["--model", explicitModel] : []),
+      ...(params.effort ? ["--config", `model_reasoning_effort="${params.effort}"`] : []),
+      "-",
+    ],
+    stdin: assembledPrompt,
+  };
+}
+
 function buildBackendInvocation(
   params: ValidatedRunAgentParams,
   agentDef: AgentDefinition,
   assembledPrompt: string,
+  env: NodeJS.ProcessEnv,
 ): { binary: string; args: string[]; stdin?: string } {
   if (params.backend === "claude") {
     return buildClaudeInvocation(params, agentDef, assembledPrompt);
   }
   const explicitModel = params.model && params.model !== "inherit" ? params.model : undefined;
+  if (params.backend === "codex") {
+    return buildCodexInvocation(params, explicitModel, assembledPrompt, env);
+  }
   if (params.backend === "agy") {
     return {
       binary: "agy",
@@ -617,7 +657,7 @@ async function validateGateVerdict(
   if (!stdout.trim()) {
     return { verdictValid: false, verdictError: "verdict-guard: review gate produced empty output with no verdict block." };
   }
-  if (!hasJqOnPath(env.PATH)) {
+  if (!hasExecutableOnPath(env.PATH, "jq")) {
     return { verdictValid: false, verdictError: "verdict-guard: jq is required on PATH to validate review-gate verdicts." };
   }
   const guardPath = path.join(pluginRoot, "hooks", "verdict-guard.sh");
@@ -743,7 +783,7 @@ async function runBashHooks(
     return { block: true, reason: "dev-team: unexpected non-string bash command." };
   }
   if (command === "") return undefined;
-  if (!hasJqOnPath(process.env.PATH)) {
+  if (!hasExecutableOnPath(process.env.PATH, "jq")) {
     return { block: true, reason: "dev-team: jq is required on PATH to run bash security hooks." };
   }
 
@@ -783,9 +823,9 @@ async function executeRunAgent(
   }
   const agentDef = parseAgentFile(fs.readFileSync(agentPath, "utf8"), pluginRoot);
   const assembledPrompt = assembleAgentPrompt(pluginRoot, agentDef, params.prompt);
-  const { binary, args, stdin } = buildBackendInvocation(params, agentDef, assembledPrompt);
-  const authoritative = await resolveGateAuthoritative(pluginRoot, defaultCwd, params, signal);
   const childEnv: NodeJS.ProcessEnv = { ...process.env, CLAUDE_PLUGIN_ROOT: pluginRoot };
+  const { binary, args, stdin } = buildBackendInvocation(params, agentDef, assembledPrompt, childEnv);
+  const authoritative = await resolveGateAuthoritative(pluginRoot, defaultCwd, params, signal);
 
   const res = await runCommand(binary, args, {
     cwd: params.workDir,
@@ -797,11 +837,12 @@ async function executeRunAgent(
 
   if (res.errorCode === "ENOENT") {
     const remediation: Record<Backend, string> = {
-      claude: 'Install Claude Code ("claude") on PATH, or run with backend="agy".',
-      agy: 'Install Antigravity CLI ("agy") on PATH, or run with backend="claude".',
+      claude: 'Install Claude Code ("claude") on PATH, or run with backend="agy" or backend="codex".',
+      agy: 'Install Antigravity CLI ("agy") on PATH, or run with backend="claude" or backend="codex".',
+      codex: 'Install Codex CLI ("codex") on PATH, set CODEX_BIN, or run with backend="claude" or backend="agy".',
       pi: 'Install Pi ("pi") and ensure it is on PATH.',
     };
-    throw new Error(`run_agent: "${binary}" binary not found on PATH (ENOENT). ${remediation[params.backend]}`);
+    throw new Error(`run_agent: "${binary}" binary not found (ENOENT). ${remediation[params.backend]}`);
   }
   if (res.errorCode) {
     throw new Error(`run_agent: failed to spawn "${binary}": ${res.errorMessage ?? res.errorCode}`);
@@ -847,7 +888,7 @@ export default function devTeamExtension(pi: ExtensionAPI, options?: ExtensionOp
     name: "run_agent",
     label: "Run dev-team agent",
     description:
-      "Run a canonical dev-team subagent (implementer, five review gates, or cold-reader) on pi, claude, or agy backends.",
+      "Run a canonical dev-team subagent (implementer, five review gates, or cold-reader) on pi, claude, agy, or codex backends.",
     parameters: RUN_AGENT_SCHEMA as unknown as TSchema,
     execute: (_toolCallId, rawParams, signal, _onUpdate, ctx) => executeRunAgent(pluginRoot, rawParams, signal, ctx.cwd),
   });
