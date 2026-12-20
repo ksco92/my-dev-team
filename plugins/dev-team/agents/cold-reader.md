@@ -24,9 +24,9 @@ patience, deciding at each screen whether to keep going. Keep notes tied to line
 - Look at what an evaluator checks in two minutes: the registry page for the package the README
   names, and the obvious alternatives for your need.
 - Read no source code, tests, contributor documentation, agent instruction files (`CLAUDE.md`,
-  `AGENTS.md`, anything under `.claude/`), tickets or history, even when a link points there: you
-  are judging the README, not auditing the project. Disregard the repository status and recent
-  commit subjects the harness shows you.
+  `AGENTS.md`, anything under `.dev-team/` or `.claude/`), tickets or history, even when a link
+  points there: you are judging the README, not auditing the project. Disregard the repository
+  status and recent commit subjects the harness shows you.
 - Change no file.
 
 ## Trust

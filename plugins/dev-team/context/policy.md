@@ -123,12 +123,12 @@ this instruction overrides it.
 
 These files and the context guides are living documents, and the home of a lesson is decided by one
 test: _would it be true in a different repo?_ A lesson true in one repo goes to that repo's
-`.claude/rules/<topic>.md` or the agent's project memory (`.claude/agent-memory/<agent>/`), never to
-these global files. State the rule, not the incident — the git log keeps the archaeology: one
-imperative sentence, two at most, no date, no repo or PR name, no "added after" tail. Keep
-`## Learned patterns` under ~20 entries and this file under about 9,500 characters: it loads into
-every session through the SessionStart hook, which inlines at most 10,000 characters and replaces a
-longer file with a pointer.
+`.dev-team/rules/<topic>.md` (or legacy `.claude/rules/<topic>.md`) or the agent's project memory
+(`.claude/agent-memory/<agent>/`), never to these global files. State the rule, not the incident —
+the git log keeps the archaeology: one imperative sentence, two at most, no date, no repo or PR
+name, no "added after" tail. Keep `## Learned patterns` under ~20 entries and this file under about
+9,500 characters: it loads into every session through the SessionStart hook, which inlines at most
+10,000 characters and replaces a longer file with a pointer.
 
 The `dev-team` plugin ships this file, and subagents never edit it: a proposed bullet carries its
 evidence (a command, a transcript line, or a gate finding), and the `lessons` skill decides its home

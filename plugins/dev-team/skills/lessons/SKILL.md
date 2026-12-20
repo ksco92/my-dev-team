@@ -17,8 +17,9 @@ who reads it or when.
 You do:
 
 - Run in the main session.
-- Read every list `lesson-lint` checks, the lesson outbox (`~/.claude/lesson-outbox.md`), and the
-  `Proposed learned pattern:` bullets of the session.
+- Read every list `lesson-lint` checks, the lesson outbox (`$DEV_TEAM_HOME/lesson-outbox.md` or
+  `~/.config/dev-team/lesson-outbox.md`, falling back to legacy `~/.claude/lesson-outbox.md` when
+  `DEV_TEAM_HOME` is unset or empty), and the `Proposed learned pattern:` bullets of the session.
 - Work in a workspace of the plugin's repository (`ksco92/my-dev-team`) created by that repository's
   process file, and run its `plugins/dev-team/bin/lesson-lint`, never the installed copy under
   `${CLAUDE_PLUGIN_ROOT}`.

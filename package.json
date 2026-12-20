@@ -1,9 +1,9 @@
 {
   "name": "my-dev-team",
-  "version": "0.31.0",
+  "version": "0.32.0",
   "private": true,
   "type": "module",
-  "description": "Claude Code development harness: TPM orchestration, tiered implementers, five review gates, and stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md",
+  "description": "Multi-harness AI development workflow: TPM orchestration, tiered implementers, five review gates, and stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md",
   "license": "Apache-2.0",
   "keywords": ["pi-package"],
   "peerDependencies": {

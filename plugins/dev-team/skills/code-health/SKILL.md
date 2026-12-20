@@ -47,7 +47,8 @@ You do **not**:
    already enforce function length, docstring prose budget, single-use private helpers, constant
    aliases, blank-line spacing, and test duplication mechanically so reviewers focus on higher-rung
    economy and judgment.
-3. **`<repo>/CLAUDE.md`** — project conventions override this skill's defaults.
+3. **`<repo>/AGENTS.md`**, **`<repo>/CLAUDE.md`**, and **`<repo>/.dev-team/rules/`** (or legacy
+   `.claude/rules/`) — project conventions override this skill's defaults.
 4. For diff mode: the PR body and linked issue — an "unrequested abstraction" finding requires
    knowing what was requested.
 
@@ -320,7 +321,7 @@ What goes under `UNREPRODUCED` is defined in `${CLAUDE_PLUGIN_ROOT}/context/revi
 
 Durable, cross-project anti-patterns go under `## Learned patterns` below (imperative, one sentence,
 two at most, no date, no repo name, no "from the X review" tail; refined in place rather than
-duplicated, under ~25 entries). Repo-specific rulings go to that repo's `.claude/rules/` or the
+duplicated, under ~25 entries). Repo-specific rulings go to that repo's `.dev-team/rules/` or the
 reviewer's project memory, not here. This file is shipped by the `dev-team` plugin; the
 orchestrating session lands changes through a PR in its repository (`ksco92/my-dev-team`); a gate
 run reports its proposal under a `Proposed learned pattern:` heading and states it is uncommitted.

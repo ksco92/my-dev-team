@@ -240,7 +240,7 @@ Rust mechanism, plus the Rust-only rules.
 Maintained by the orchestrating session only, never by a delegated subagent or headless worker, even
 one instructed to read this file; a subagent that notices something worth adding reports it under
 `Proposed learned pattern:` in its own output. Lessons here are stack-specific and true in any repo
-of this stack; repo-specific facts go to that repo's `.claude/rules/`. Append an imperative bullet
+of this stack; repo-specific facts go to that repo's `.dev-team/rules/`. Append an imperative bullet
 under the `## Learned patterns` sub-heading for its trigger (one sentence, two at most; no date, no
 repo name, no "added after" tail), refine near-duplicates in place, keep each sub-list under ~25
 entries, and open a PR against the plugin repository (`ksco92/my-dev-team`).
