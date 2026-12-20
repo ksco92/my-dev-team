@@ -143,10 +143,11 @@ hooks, or CI inside a slice; deleting outside the workspace under work.
 
 ## Repository-specific constraints
 
-Every change bumps `plugins/dev-team/.claude-plugin/plugin.json` and root `package.json` `version`
-together (`validate` checks it). Keep the one-line description identical in GitHub repo, root
-README, `package.json`, both marketplace fields, `plugin.json`, and plugin README. Local checks live
-in `AGENTS.md`.
+Every change bumps `plugins/dev-team/.claude-plugin/plugin.json`,
+`plugins/dev-team/.codex-plugin/plugin.json`, and root `package.json` `version` together (`validate`
+checks it). Keep the one-line description identical in GitHub repo, root README, `package.json`,
+both marketplace fields, both `plugin.json` files (`plugins/dev-team/.claude-plugin/plugin.json` and
+`plugins/dev-team/.codex-plugin/plugin.json`), and plugin README. Local checks live in `AGENTS.md`.
 
 ## Models
 

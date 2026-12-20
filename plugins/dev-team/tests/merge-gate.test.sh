@@ -415,6 +415,20 @@ out="$(run attribution-guard.sh "git commit -m \"Fix it
 $trailer\"" "$on_main")"
 check "a commit carrying an attribution trailer is refused" "${out%% *}" "2"
 check "the refusal names the trailer" "$(grep -c '^2 attribution-guard: AI-attribution trailer' <<<"$out")" "1"
+for ai_name in "Cod""ex" "Open""AI" "Chat""GPT"; do
+  ai_trailer="Co-Authored-By: $ai_name <noreply@example.com>"
+  out="$(run attribution-guard.sh "git commit -m \"Fix it
+
+$ai_trailer\"" "$on_main")"
+  check "a commit carrying $ai_name trailer is refused" "${out%% *}" "2"
+done
+for gen_brand in "Cod""ex" "Open""AI" "Chat""GPT"; do
+  gen_line="Generated ""with $gen_brand"
+  out="$(run attribution-guard.sh "git commit -m \"Fix it
+
+$gen_line\"" "$on_main")"
+  check "a commit carrying Generated with $gen_brand is refused" "${out%% *}" "2"
+done
 check "a commit without one is allowed" "$(run attribution-guard.sh 'git commit -m "Fix it"' "$on_main")" "0 "
 
 echo "$pass passed, $fail failed"

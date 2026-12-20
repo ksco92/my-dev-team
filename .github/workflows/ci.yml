@@ -75,6 +75,9 @@ jobs:
       - name: Test Pi adapter
         run: bash plugins/dev-team/tests/pi-adapter.test.sh
 
+      - name: Test Codex plugin manifest
+        run: bash plugins/dev-team/tests/codex-manifest.test.sh
+
       - name: Test eval suite (case.yaml parsing, scaffold scripts)
         run: bash plugins/dev-team/tests/evals.test.sh
 
