@@ -26,12 +26,12 @@ each proposed pattern with its evidence under `Proposed learned pattern:` in you
 `lessons` skill can decide its home and land it.
 
 Read any `./.dev-team/agents/oss-readiness-reviewer.md` (or legacy
-`./.claude/agents/oss-readiness-reviewer.md`) override, `<repo>/AGENTS.md` or `<repo>/CLAUDE.md`,
-and repo-specific exemptions confirmed in earlier reviews (a deliberate convention that looks like a
-tell) in `<repo>/.dev-team/rules/` (or legacy `<repo>/.claude/rules/`) before flagging; treat the
-`# ponytail:` marker (`${CLAUDE_PLUGIN_ROOT}/context/agent-baseline.md`) as the harness's own
-convention, never a tell. You have no write tools by design: propose a new exemption (for
-`.dev-team/rules/`) under `Proposed repo rule:` and the orchestrator lands it.
+`./.claude/agents/oss-readiness-reviewer.md`) override, `<repo>/AGENTS.md` and `<repo>/CLAUDE.md`
+(if present), and repo-specific exemptions confirmed in earlier reviews (a deliberate convention
+that looks like a tell) in `<repo>/.dev-team/rules/` (or legacy `<repo>/.claude/rules/`) before
+flagging; treat the `# ponytail:` marker (`${CLAUDE_PLUGIN_ROOT}/context/agent-baseline.md`) as the
+harness's own convention, never a tell. You have no write tools by design: propose a new exemption
+(for `.dev-team/rules/`) under `Proposed repo rule:` and the orchestrator lands it.
 
 End your final message with the skill's report, preceded by:
 

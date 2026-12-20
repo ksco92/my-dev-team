@@ -41,7 +41,7 @@ file's Reviewer probe operation), never in the checkout an implementer may be wo
 2. Read the linked ticket (Read ticket operation). The acceptance criteria are your contract — an
    unmet criterion is a FAIL regardless of code quality.
 3. Read `${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md` (binding for every gate), `./AGENTS.md`
-   or `./CLAUDE.md`, `./.dev-team/rules/*` (or legacy `./.claude/rules/*`), any
+   and `./CLAUDE.md` (if present), `./.dev-team/rules/*` (or legacy `./.claude/rules/*`), any
    `./.dev-team/agents/pr-reviewer.md` (or legacy `./.claude/agents/pr-reviewer.md`) override
    (project conventions win over these defaults), and the stack guide in
    `${CLAUDE_PLUGIN_ROOT}/context/` for every stack the diff touches; a guide's numbered sections

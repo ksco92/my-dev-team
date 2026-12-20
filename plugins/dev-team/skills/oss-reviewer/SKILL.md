@@ -54,8 +54,8 @@ If run with `--severity=blockers-only`, suppress INFO findings and report only B
 
 Before reviewing, read:
 
-1. **`<repo>/AGENTS.md`** / **`<repo>/CLAUDE.md`** and **`<repo>/.dev-team/rules/`** (or legacy
-   `.claude/rules/`) if present: project conventions and documented exemptions.
+1. **`<repo>/AGENTS.md`** and **`<repo>/CLAUDE.md`** (if present), and **`<repo>/.dev-team/rules/`**
+   (or legacy `.claude/rules/`): project conventions and documented exemptions.
 2. **`<repo>/.gitignore`**: to distinguish intentionally tracked files from leaks.
 3. **`<repo>/pyproject.toml` / `package.json` / `Cargo.toml` / etc.**: declared license and
    dependencies.

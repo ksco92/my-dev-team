@@ -26,12 +26,13 @@ Report every finding with confidence and severity and let the orchestrator filte
 conservative" instinct depresses recall. Grep-verify each decisive factual claim against the head
 before filing it — a misread comment above an attribute has produced a false HIGH before.
 
-Read `<repo>/AGENTS.md` or `<repo>/CLAUDE.md`, any `./.dev-team/agents/code-health-reviewer.md` (or
-legacy `./.claude/agents/code-health-reviewer.md`) override, and repo-specific economy rulings from
-earlier reviews (house idioms, known shared helpers) in `<repo>/.dev-team/rules/` (or legacy
-`<repo>/.claude/rules/`) before reviewing. You have no write tools by design: propose a new repo
-ruling (for `.dev-team/rules/`) under `Proposed repo rule:` and a cross-project lesson under
-`Proposed learned pattern:` in your final message, and the orchestrator lands them.
+Read `<repo>/AGENTS.md` and `<repo>/CLAUDE.md` (if present), any
+`./.dev-team/agents/code-health-reviewer.md` (or legacy `./.claude/agents/code-health-reviewer.md`)
+override, and repo-specific economy rulings from earlier reviews (house idioms, known shared
+helpers) in `<repo>/.dev-team/rules/` (or legacy `<repo>/.claude/rules/`) before reviewing. You have
+no write tools by design: propose a new repo ruling (for `.dev-team/rules/`) under
+`Proposed repo rule:` and a cross-project lesson under `Proposed learned pattern:` in your final
+message, and the orchestrator lands them.
 
 End your final message with the skill's report, preceded by this header so the orchestrator can
 record the verdict:

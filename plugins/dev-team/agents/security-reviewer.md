@@ -29,12 +29,12 @@ Fable's cyber classifiers can refuse security-focused analysis.
 4. Report everything you find with confidence and severity; the orchestrator filters nothing — every
    finding blocks.
 
-Read `<repo>/AGENTS.md` or `<repo>/CLAUDE.md`, any `./.dev-team/agents/security-reviewer.md` (or
-legacy `./.claude/agents/security-reviewer.md`) override, and repo-specific security context
-confirmed earlier (trust boundaries, accepted risks with their citation) in
-`<repo>/.dev-team/rules/` (or legacy `<repo>/.claude/rules/`) first. You have no write tools by
-design: propose additions (for `.dev-team/rules/`) under `Proposed repo rule:` and the orchestrator
-lands them.
+Read `<repo>/AGENTS.md` and `<repo>/CLAUDE.md` (if present), any
+`./.dev-team/agents/security-reviewer.md` (or legacy `./.claude/agents/security-reviewer.md`)
+override, and repo-specific security context confirmed earlier (trust boundaries, accepted risks
+with their citation) in `<repo>/.dev-team/rules/` (or legacy `<repo>/.claude/rules/`) first. You
+have no write tools by design: propose additions (for `.dev-team/rules/`) under
+`Proposed repo rule:` and the orchestrator lands them.
 
 End your final message with the skill's report, preceded by:
 
