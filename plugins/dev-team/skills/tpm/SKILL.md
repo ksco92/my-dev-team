@@ -217,6 +217,19 @@ hook, verify each gate's `GATE / VERDICT / HEAD / FINDINGS` block before calling
 protection, repo description, and remote CI status in the orchestrator once and pass them in the
 gate briefs.
 
+**Under Codex** substitute `spawn_agent` for `Agent` (passing `agent_type`, `fork_turns="none"`
+whenever setting `model` or `reasoning_effort`, and omitting `model` when `Model` is `inherit`),
+`followup_task` for `SendMessage` on fix rounds, `wait_agent` to collect results, and the
+`Plugin root` injected at session start for `${CLAUDE_PLUGIN_ROOT}`. Resolve
+`(Model, Effort, Backend)` from the active `codex` `## Models` table and stay in harness unless
+`Backend` names another. With the default 4 thread slots (orchestrator plus 3 active workers), batch
+the 5 review gates (for example 3 + 2) unless `[agents] max_threads` is raised. Fetch live `gh`
+branch protection, repo description, and remote CI status in the orchestrator once and pass them in
+gate briefs when read-only subagents lack outbound network access; on Codex, `security-reviewer`
+runs its diff vulnerability review directly without Claude Code's built-in `security-review` skill.
+If `SubagentStop` is not active or trusted, verify each gate's `GATE / VERDICT / HEAD / FINDINGS`
+block before calling `gate-ledger record`.
+
 Every implementer brief, at any tier, carries the comment budget from
 `${CLAUDE_PLUGIN_ROOT}/context/agent-baseline.md` in one line: doc comments sized to the item, tests
 as the only evidence, no single-use one-statement helpers, and a pre-push check that comment lines

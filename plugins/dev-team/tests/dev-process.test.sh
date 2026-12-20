@@ -603,14 +603,14 @@ check "models block header names active harness and default file" \
   "$(head -1 <<<"$out")" "# Model routing (active harness: claude-code, resolved from $long_root/context/dev-process.default.md)"
 check "models block includes stay-in-harness rule" \
   "$(grep -cF "Stay strictly inside \`claude-code\`; only invoke another harness when a row's \`Backend\` explicitly names it." <<<"$out")" "1"
-check "models block filters out other harnesses" "$(grep -c -e '### antigravity' -e '### pi' -e 'flash_lite' <<<"$out")" "0"
+check "models block filters out other harnesses" "$(grep -c -e '### antigravity' -e '### pi' -e '### codex' -e 'flash_lite' <<<"$out")" "0"
 check "models block is inlined under a long plugin root" "$(grep -c '^Not inlined' <<<"$out")" "0"
 out="$(HOME="$models_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR='' "$HOOK" models --harness machine-h <<<"{\"cwd\":\"$repo\"}")"
 check "models block follows stdin cwd" "$(head -1 <<<"$out")" "# Model routing (active harness: machine-h, resolved from $models_home/.claude/DEV_PROCESS.md)"
 out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$bare" "$HOOK" models </dev/null)"
 check "models block without --harness prints full section" \
-  "$(head -1 <<<"$out"):$(grep -c -e '^### claude-code$' -e '^### antigravity$' -e '^### pi$' <<<"$out")" \
-  "# Model routing (resolved from $DEFAULT):3"
+  "$(head -1 <<<"$out"):$(grep -c -e '^### claude-code$' -e '^### antigravity$' -e '^### pi$' -e '^### codex$' <<<"$out")" \
+  "# Model routing (resolved from $DEFAULT):4"
 out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$bare" "$HOOK" models --harness missing </dev/null)"
 check "models hook exits 0 when harness is missing" "$?" "0"
 check "models hook reports missing harness in one line" \
@@ -660,7 +660,15 @@ pi:medium=inherit,medium,pi
 pi:high=inherit,high,pi
 pi:standard-gates=inherit,medium,pi
 pi:top-gates=inherit,high,pi
-pi:cold-reader=inherit,high,pi"
+pi:cold-reader=inherit,high,pi
+codex:orchestrator=inherit,,codex
+codex:trivial=inherit,low,codex
+codex:low=inherit,low,codex
+codex:medium=inherit,medium,codex
+codex:high=inherit,high,codex
+codex:standard-gates=inherit,medium,codex
+codex:top-gates=inherit,high,codex
+codex:cold-reader=inherit,high,codex"
 while IFS= read -r spec; do
   h="${spec%%:*}"
   rest="${spec#*:}"
@@ -671,6 +679,13 @@ while IFS= read -r spec; do
   check "default model for $h/$r" "$(HOME="$empty_home" "$DP" model "$h" "$r" --repo "$bare")" "$expected"
   check "repo root model for $h/$r" "$(HOME="$empty_home" "$DP" model "$h" "$r" --repo "$REPO_ROOT")" "$expected"
 done <<<"$expected_models"
+out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$long_root" CLAUDE_PROJECT_DIR="$REPO_ROOT" "$HOOK" process </dev/null)"
+check "repo root process block is inlined under a long plugin root" "$(grep -c '^Not inlined' <<<"$out")" "0"
+check "repo root process block strips ## Models" "$(grep -c -e '^## Models$' -e '### codex' <<<"$out")" "0"
+out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$long_root" CLAUDE_PROJECT_DIR="$REPO_ROOT" "$HOOK" models --harness codex </dev/null)"
+check "repo root codex models block is inlined under a long plugin root" "$(grep -c '^Not inlined' <<<"$out")" "0"
+check "repo root codex models block selects only codex" \
+  "$(grep -c '^### codex$' <<<"$out"):$(grep -c -e '^### claude-code$' -e '^### antigravity$' -e '^### pi$' <<<"$out")" "1:0"
 
 # Every process file fits the hook limit, carries every Tracker, Code host, Experiment, and
 # Workspace operation of the contract (an Experiment section reading `Not allowed.` is exempt), and

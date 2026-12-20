@@ -96,3 +96,49 @@ Runs `trivial` locally on Pi and routes authoritative gates (and higher tiers, i
 | top-gates | opus | | claude |
 | cold-reader | neon | high | |
 ```
+
+## 5. Codex (effort-tiered `inherit` default)
+
+Codex exposes no floating model aliases, so the built-in default uses `inherit` with `Effort` tiers:
+
+```markdown
+## Models
+
+### codex
+
+<!-- prettier-ignore -->
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| orchestrator | inherit | | |
+| trivial | inherit | low | |
+| low | inherit | low | |
+| medium | inherit | medium | |
+| high | inherit | high | |
+| standard-gates | inherit | medium | |
+| top-gates | inherit | high | |
+| cold-reader | inherit | high | |
+```
+
+## 6. Codex mixed-model override (stays on `codex`)
+
+Replace `<fast-codex-model>` and `<strong-codex-model>` with model slugs enabled in your Codex
+account, and pass `fork_turns="none"` in `spawn_agent` whenever setting `model` or
+`reasoning_effort`:
+
+```markdown
+## Models
+
+### codex
+
+<!-- prettier-ignore -->
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| orchestrator | inherit | | |
+| trivial | <fast-codex-model> | low | |
+| low | <fast-codex-model> | low | |
+| medium | <strong-codex-model> | medium | |
+| high | <strong-codex-model> | high | |
+| standard-gates | <strong-codex-model> | medium | |
+| top-gates | <strong-codex-model> | high | |
+| cold-reader | <strong-codex-model> | high | |
+```

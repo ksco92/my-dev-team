@@ -8,7 +8,8 @@ stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md
 It reads `DEV_PROCESS.md` from the repository root, falling back to `~/.claude/DEV_PROCESS.md` and
 then to a built-in default.
 
-Status (December 2026): active development (v0.28.0); supports Claude Code, Antigravity, and Pi.
+Status (December 2026): active development (v0.29.0); supports Claude Code, Antigravity, Pi, and
+Codex.
 
 ## Contents
 
@@ -76,6 +77,23 @@ exposes [`plugins/dev-team/skills/`](plugins/dev-team/skills/). The extension de
 context (`session-context.sh`) and Bash guards (`merge-gate.sh`, `attribution-guard.sh`) to the
 canonical hooks and provides the `run_agent` tool (see [Usage](#usage)).
 
+### Codex
+
+Clone this repository once and run the Codex installer:
+
+```
+git clone https://github.com/ksco92/my-dev-team
+./my-dev-team/plugins/dev-team/bin/install-codex
+```
+
+`install-codex` generates `$CODEX_HOME/agents/*.toml`, merges dev-team hooks into
+`$CODEX_HOME/hooks.json` (wired through `hooks/codex-hook.sh`), and registers `dev-team@ksco92` for
+the ChatGPT macOS app / Codex Plugins UI via
+[`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json) and
+[`plugins/dev-team/.codex-plugin/plugin.json`](plugins/dev-team/.codex-plugin/plugin.json). Approve
+the merged hooks via `/hooks` inside Codex. Flags: `--codex-home <dir>`, `--skip-plugin`, and
+`--uninstall`.
+
 ## Usage
 
 In Claude Code or Antigravity, open a repository and invoke a skill directly:
@@ -99,6 +117,8 @@ Use `backend: "pi"` for local subagents (`implementer`, `cold-reader`), pre-subm
 `pi` under `## Models`; use `backend: "claude"`, `backend: "agy"`, or `backend: "codex"` for
 cross-harness authoritative gates.
 
+In Codex or the ChatGPT macOS app, invoke skills with `$dev-team:tpm` (or mention `@dev-team`).
+
 ## DEV_PROCESS.md
 
 `DEV_PROCESS.md` holds every tracker, code-host, experiment, and workspace command the skills and
@@ -112,13 +132,13 @@ command and says so. The operations it covers, and the forms the merge hook guar
 
 An optional `## Models` section maps eight canonical roles (`orchestrator`, `trivial`, `low`,
 `medium`, `high`, `standard-gates`, `top-gates`, `cold-reader`) per harness (`### claude-code`,
-`### antigravity`, `### pi`, or custom names) to `Model`, optional `Effort`, and optional `Backend`.
-It inherits independently at section level (`<repo>/DEV_PROCESS.md` -> `~/.claude/DEV_PROCESS.md` ->
-`plugins/dev-team/context/dev-process.default.md`), is injected per active harness by
-`session-context.sh models --harness <name>`, and can be queried with `dev-process models`,
-`dev-process models-path`, and `dev-process model <harness> <role>`. Subagents and gates stay inside
-the active harness by default; cross-harness delegation runs only when a row's `Backend` names
-another harness.
+`### antigravity`, `### pi`, `### codex`, or custom names) to `Model`, optional `Effort`, and
+optional `Backend`. It inherits independently at section level (`<repo>/DEV_PROCESS.md` ->
+`~/.claude/DEV_PROCESS.md` -> `plugins/dev-team/context/dev-process.default.md`), is injected per
+active harness by `session-context.sh models --harness <name>`, and can be queried with
+`dev-process models`, `dev-process models-path`, and `dev-process model <harness> <role>`. Subagents
+and gates stay inside the active harness by default; cross-harness delegation runs only when a row's
+`Backend` names another harness.
 
 The Experiment section turns on an experiment mode when the owner asks for one: slice branches are
 merged into one experiment branch with no tickets, change requests, gates, tests, or CI, and its
@@ -147,11 +167,13 @@ requires `>= 1`), and asks it to resend once. Under Antigravity (which has no `S
 the orchestrator verifies the same verdict block before calling `gate-ledger record`. Under Pi,
 `run_agent` validates review-gate output on exit code `0` by invoking `verdict-guard.sh` (failing
 closed with `verdictValid: false` when output is empty or `jq` is absent on `PATH`), reports
-`verdictValid`, and prepends a violation banner when invalid. The block is the one the five reviewer
-agent files under [`plugins/dev-team/agents/`](plugins/dev-team/agents/) require. Under Claude
-Code's `SubagentStop` hook,
-[`plugins/dev-team/hooks/verdict-guard.sh`](plugins/dev-team/hooks/verdict-guard.sh) needs `jq` and
-does nothing without it; the exact patterns are defined in that script.
+`verdictValid`, and prepends a violation banner when invalid. Under Codex, `install-codex` registers
+`SubagentStop` via `codex-hook.sh verdict-guard` in `$CODEX_HOME/hooks.json`; when hooks are not
+trusted, the orchestrator verifies the verdict block before calling `gate-ledger record`. The block
+is the one the five reviewer agent files under
+[`plugins/dev-team/agents/`](plugins/dev-team/agents/) require. Under Claude Code's `SubagentStop`
+hook, [`plugins/dev-team/hooks/verdict-guard.sh`](plugins/dev-team/hooks/verdict-guard.sh) needs
+`jq` and does nothing without it; the exact patterns are defined in that script.
 
 ## Preflight scan
 
