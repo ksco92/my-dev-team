@@ -10,7 +10,7 @@ It reads `DEV_PROCESS.md` from the repository root, then
 (`~/.config/dev-team/DEV_PROCESS.md` by default; falling back to legacy `~/.claude/DEV_PROCESS.md`
 when `DEV_TEAM_HOME` is unset or empty), then the built-in default.
 
-Status (December 2026): active development (v0.33.0); supports Claude Code, Antigravity, Pi, and
+Status (December 2026): active development (v0.34.0); supports Claude Code, Antigravity, Pi, and
 Codex.
 
 ## Contents
@@ -105,12 +105,12 @@ In Claude Code or Antigravity, open a repository and invoke a skill directly:
 /tpm Add CSV export to the report command
 ```
 
-Other entry points are `/pm` (product brief), `/audit` (repository audit), and `/lessons` (pattern
-distribution).
+Other entry points are `/pm` (product brief), `/deep-research` (technical research), `/audit`
+(repository audit), and `/lessons` (pattern distribution).
 
-In Pi, invoke the TPM skill with `/skill:tpm` or delegate a canonical agent through the registered
-`run_agent` tool (pass `async: true` for non-blocking background execution, and use `manage_agents`
-to `list`, `wait`, or `cancel` jobs):
+In Pi, invoke a skill with `/skill:tpm` (or `/skill:deep-research`, etc.) or delegate a canonical
+agent through the registered `run_agent` tool (pass `async: true` for non-blocking background
+execution, and use `manage_agents` to `list`, `wait`, or `cancel` jobs):
 
 ```
 /skill:tpm Add CSV export to the report command
@@ -121,7 +121,8 @@ self-checks (`selfCheck: true`), or authoritative merge-blocking review gates wh
 configures `pi` under `## Models`; use `backend: "claude"`, `backend: "agy"`, or `backend: "codex"`
 for cross-harness authoritative gates.
 
-In Codex or the ChatGPT macOS app, invoke skills with `$dev-team:tpm` (or mention `@dev-team`).
+In Codex or the ChatGPT macOS app, invoke skills with `$dev-team:tpm` or `$dev-team:deep-research`
+(or mention `@dev-team`).
 
 ## DEV_PROCESS.md
 
