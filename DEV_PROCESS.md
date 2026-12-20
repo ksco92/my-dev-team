@@ -192,3 +192,17 @@ both marketplace fields, both `plugin.json` files (`plugins/dev-team/.claude-plu
 | standard-gates | inherit | medium | |
 | top-gates | inherit | high | |
 | cold-reader | inherit | high | |
+
+### codex
+
+<!-- prettier-ignore -->
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| orchestrator | inherit | | |
+| trivial | inherit | low | |
+| low | inherit | low | |
+| medium | inherit | medium | |
+| high | inherit | high | |
+| standard-gates | inherit | medium | |
+| top-gates | inherit | high | |
+| cold-reader | inherit | high | |

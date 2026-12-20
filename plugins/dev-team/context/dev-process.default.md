@@ -7,9 +7,8 @@ merge_method: merge
 
 # Development process
 
-The dev-team plugin's built-in default, used when neither the repository root nor `~/.claude/` has a
-`DEV_PROCESS.md`. Tickets are files in the repository, a change is a local branch merged into
-`main`, and one checkout holds one slice at a time. The format is
+Built-in default when neither repo root nor `~/.claude/` has `DEV_PROCESS.md`. Tickets are repo
+files, changes are local branches merged into `main`, one slice per checkout. Format:
 `${CLAUDE_PLUGIN_ROOT}/context/dev-process-contract.md`.
 
 ## Tracker: files in the repository
@@ -17,15 +16,15 @@ The dev-team plugin's built-in default, used when neither the repository root no
 <!-- prettier-ignore -->
 | Operation | Command / rule |
 | --- | --- |
-| ID format | The slug of `docs/plan/<slug>.md` (lowercase, hyphenated); cite as `plan <slug>`, never an ordinal |
-| Create ticket | Write `docs/plan/<slug>.md` from the template below, `status: open`; the file stays untracked until the change that implements it commits it |
-| Read ticket | `cat docs/plan/<slug>.md`; the acceptance criteria are the implementer's contract |
-| Set difficulty / priority | Edit the frontmatter keys `difficulty` (`trivial\|low\|medium\|high`) and `priority` (`p0`-`p2`) |
-| Link dependencies | `Blocked by: <slug> · Blocks: <slug>` under the ticket's Dependencies heading |
-| Amend ticket | Edit the body of `docs/plan/<slug>.md` before the implementer starts |
-| Comment | Not used; progress and evidence live in the change body and the commits |
-| Link to a change and close | The implementing branch commits the ticket file with `status: done`; the change body names `docs/plan/<slug>.md`; after merging confirm with `git show main:docs/plan/<slug>.md \| grep -x 'status: done'` |
-| File a follow-up | Create ticket as above; the body opens with the originating branch and head SHA |
+| ID format | Slug of `docs/plan/<slug>.md` (lowercase, hyphenated); cite as `plan <slug>`, never an ordinal |
+| Create ticket | Write `docs/plan/<slug>.md` from template below (`status: open`); untracked until committed by its change |
+| Read ticket | `cat docs/plan/<slug>.md` (acceptance criteria are the contract) |
+| Set difficulty / priority | Edit frontmatter `difficulty` (`trivial\|low\|medium\|high`) and `priority` (`p0`-`p2`) |
+| Link dependencies | `Blocked by: <slug> · Blocks: <slug>` under Dependencies |
+| Amend ticket | Edit `docs/plan/<slug>.md` before the implementer starts |
+| Comment | Not used; progress lives in the change body and commits |
+| Link to a change and close | Implementing branch commits file with `status: done`; change body names `docs/plan/<slug>.md`; confirm after merge: `git show main:docs/plan/<slug>.md \| grep -x 'status: done'` |
+| File a follow-up | Create ticket as above; body opens with originating branch and head SHA |
 
 Ticket body template:
 
@@ -62,19 +61,19 @@ status: open
 <!-- prettier-ignore -->
 | Operation | Command / rule |
 | --- | --- |
-| Repo key | The absolute path from `git rev-parse --show-toplevel`; this is the ledger's repo key, and the change id is the branch name |
-| Trunk | `main`; advanced only by the gated `git merge` below, never by a direct commit |
-| Protection check | Not applicable; the merge hook is the only protection a local trunk has |
-| Open change | Commit on the branch, then write the change body from the template below to `"$(git rev-parse --git-common-dir)/changes/<branch>.md"` (`mkdir -p` its directory); the change id is the branch name |
+| Repo key | `git rev-parse --show-toplevel` absolute path (ledger repo key); change id is branch name |
+| Trunk | `main`, advanced only by gated `git merge` below; no direct commits |
+| Protection check | Not applicable; merge hook is the only local trunk protection |
+| Open change | Commit on branch, then write change body (template below) to `"$(git rev-parse --git-common-dir)/changes/<branch>.md"` (`mkdir -p` dir); change id is branch name |
 | Read change | `cat "$(git rev-parse --git-common-dir)/changes/<branch>.md"` |
 | Head SHA | `git rev-parse <branch>` |
-| Diff | `git diff main...<branch>`; never a two-dot diff once `main` has moved |
-| Merge state | `git merge-tree --write-tree main <branch> >/dev/null`; a non-zero exit means rebase before merging |
-| CI status | No CI: run the project's own lint, test, and build commands (from its `CLAUDE.md`) on the head and record each command and its result under Test Results in the change body; the merge hook checks the ledger only |
-| Rebase | `git rebase main` on the branch before requesting gates and before the merge; nothing is pushed |
+| Diff | `git diff main...<branch>` (never two-dot once `main` moves) |
+| Merge state | `git merge-tree --write-tree main <branch> >/dev/null`; non-zero means rebase |
+| CI status | No CI: run project lint, test, and build commands (`CLAUDE.md`) at head and record under Test Results in change body; hook checks ledger only |
+| Rebase | `git rebase main` before gates and merge; nothing pushed |
 | Merge | Orchestrator only, as two separate commands because the hook reads the current branch before the command runs: `git checkout main`, then `git merge --no-ff <branch> -F "$(git rev-parse --git-common-dir)/changes/<branch>.md"` with the branch as the first non-option argument, only after `gate-ledger check <repo-path> <branch> <head>` passes and every CI status command recorded for the head passed; the hook also refuses it unless the ledger check passes |
-| After merge | Confirm the ticket file reads `status: done` on `main`; delete the change body file; remove the workspace (below) |
-| Repo description | Not applicable; the README's opening line is the only description |
+| After merge | Confirm ticket reads `status: done` on `main`; delete change body; remove workspace (below) |
+| Repo description | Not applicable; README opening line is the only description |
 
 Change body template:
 
@@ -184,6 +183,20 @@ None in the default. A repository states its own under this heading in its root 
 | cold-reader | inherit | | |
 
 ### pi
+
+<!-- prettier-ignore -->
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| orchestrator | inherit | | |
+| trivial | inherit | low | |
+| low | inherit | low | |
+| medium | inherit | medium | |
+| high | inherit | high | |
+| standard-gates | inherit | medium | |
+| top-gates | inherit | high | |
+| cold-reader | inherit | high | |
+
+### codex
 
 <!-- prettier-ignore -->
 | Role | Model | Effort | Backend |
