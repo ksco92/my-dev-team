@@ -1,7 +1,7 @@
 /**
  * Pi extension adapter for the dev-team plugin.
  * Delegates session context and bash guards to plugins/dev-team/hooks/*.sh and
- * registers the run_agent tool over pi, claude, agy, and codex backends.
+ * registers the run_agent and manage_agents tools over pi, claude, agy, and codex backends.
  */
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -10,6 +10,19 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
+import {
+  MANAGE_AGENTS_SCHEMA,
+  MAX_AGENT_TIMEOUT_SECONDS,
+  createJobManager,
+  parseTimeoutSeconds,
+} from "./job-manager.ts";
+import type {
+  JobManager,
+  PiMessageSender,
+  RunAgentAsyncLaunchDetails,
+  SettledJobResult,
+  ToolTextResult,
+} from "./job-manager.ts";
 
 const EXTENSION_PATH = fileURLToPath(import.meta.url);
 const DEFAULT_PLUGIN_ROOT = path.resolve(path.dirname(EXTENSION_PATH), "..");
@@ -22,11 +35,11 @@ const REVIEW_GATES_LIST = [
   "readme-reviewer",
 ] as const;
 
-const CANONICAL_AGENTS = ["implementer", ...REVIEW_GATES_LIST, "cold-reader"] as const;
+const CANONICAL_AGENTS = ["implementer", ...REVIEW_GATES_LIST, "cold-reader", "researcher"] as const;
 type CanonicalAgent = (typeof CANONICAL_AGENTS)[number];
 
 const REVIEW_GATES: ReadonlySet<string> = new Set(REVIEW_GATES_LIST);
-const READ_ONLY_AGENTS: ReadonlySet<string> = new Set([...REVIEW_GATES_LIST, "cold-reader"]);
+const READ_ONLY_AGENTS: ReadonlySet<string> = new Set([...REVIEW_GATES_LIST, "cold-reader", "researcher"]);
 
 const BACKENDS = ["pi", "claude", "agy", "codex"] as const;
 type Backend = (typeof BACKENDS)[number];
@@ -52,7 +65,6 @@ const PI_TOOL_MAP: Readonly<Record<string, readonly string[]>> = {
 const HOOK_TIMEOUT_MS = 10_000;
 const MERGE_GATE_TIMEOUT_MS = 60_000;
 const DEFAULT_AGENT_TIMEOUT_SECONDS = 600;
-const MAX_AGENT_TIMEOUT_SECONDS = 3_600;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 
 const SELF_CHECK_BANNER =
@@ -72,7 +84,7 @@ const RUN_AGENT_SCHEMA = {
       type: "string",
       enum: [...BACKENDS],
       description:
-        'Execution backend ("pi", "claude", "agy", or "codex"). Required for review-gate agents; defaults to "pi" for implementer and cold-reader.',
+        'Execution backend ("pi", "claude", "agy", or "codex"). Required for review-gate agents; defaults to "pi" for implementer, cold-reader, and researcher.',
     },
     prompt: {
       type: "string",
@@ -94,6 +106,11 @@ const RUN_AGENT_SCHEMA = {
     selfCheck: {
       type: "boolean",
       description: "When true on a review-gate agent, marks the run non-authoritative regardless of ## Models config.",
+    },
+    async: {
+      type: "boolean",
+      description:
+        "When true, launch the subagent in the background and return a jobId immediately; completion delivers the result via sendMessage.",
     },
     timeoutSeconds: {
       type: "number",
@@ -131,6 +148,7 @@ interface RunAgentParams {
   model?: unknown;
   effort?: unknown;
   selfCheck?: unknown;
+  async?: unknown;
   timeoutSeconds?: unknown;
 }
 
@@ -142,6 +160,7 @@ interface ValidatedRunAgentParams {
   model?: string;
   effort?: EffortLevel;
   selfCheck: boolean;
+  async: boolean;
   timeoutSeconds: number;
 }
 
@@ -227,12 +246,20 @@ function runCommand(command: string, args: string[], options: RunCommandOptions)
   }
 
   return new Promise((resolve) => {
-    const child = spawn(command, args, {
-      cwd: options.cwd,
-      env: options.env,
-      detached: process.platform !== "win32",
-      stdio: [options.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
-    });
+    let child: ChildProcess;
+    try {
+      child = spawn(command, args, {
+        cwd: options.cwd,
+        env: options.env,
+        detached: process.platform !== "win32",
+        stdio: [options.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
+      });
+    } catch (err) {
+      const errorCode = (err as NodeJS.ErrnoException).code ?? "SPAWN_ERROR";
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      resolve({ exitCode: null, stdout: "", stderr: "", timedOut: false, aborted: false, errorCode, errorMessage });
+      return;
+    }
     const readStdout = collectStream(child.stdout);
     const readStderr = collectStream(child.stderr);
     let timedOut = false;
@@ -420,12 +447,13 @@ function validateRunAgentParams(rawParams: unknown, defaultCwd: string): Validat
   }
   const selfCheck = params.selfCheck ?? false;
 
-  const timeoutSeconds = params.timeoutSeconds ?? DEFAULT_AGENT_TIMEOUT_SECONDS;
-  if (typeof timeoutSeconds !== "number" || !Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0 || timeoutSeconds > MAX_AGENT_TIMEOUT_SECONDS) {
-    throw new Error(`run_agent: timeoutSeconds must be a finite number > 0 and <= ${MAX_AGENT_TIMEOUT_SECONDS}.`);
+  if (params.async !== undefined && typeof params.async !== "boolean") {
+    throw new Error("run_agent: async must be a boolean when provided.");
   }
+  const isAsync = params.async ?? false;
 
-  return { agent, backend, prompt: params.prompt.trim(), workDir, model, effort, selfCheck, timeoutSeconds };
+  const timeoutSeconds = parseTimeoutSeconds("run_agent", params.timeoutSeconds ?? DEFAULT_AGENT_TIMEOUT_SECONDS);
+  return { agent, backend, prompt: params.prompt.trim(), workDir, model, effort, selfCheck, async: isAsync, timeoutSeconds };
 }
 
 function assembleAgentPrompt(pluginRoot: string, agentDef: AgentDefinition, prompt: string): string {
@@ -536,7 +564,7 @@ function buildBackendInvocation(
       "--tools",
       piTools.join(","),
       "--exclude-tools",
-      "run_agent",
+      "run_agent,manage_agents",
       ...(explicitModel ? ["--model", explicitModel] : []),
       ...(params.effort ? ["--thinking", params.effort] : []),
       "--",
@@ -820,12 +848,75 @@ async function runBashHooks(
   return undefined;
 }
 
+function formatCommandError(params: ValidatedRunAgentParams, binary: string, res: CommandResult): string | undefined {
+  if (res.errorCode === "ENOENT") {
+    const remediation: Record<Backend, string> = {
+      claude: 'Install Claude Code ("claude") on PATH, or run with backend="agy" or backend="codex".',
+      agy: 'Install Antigravity CLI ("agy") on PATH, or run with backend="claude" or backend="codex".',
+      codex: 'Install Codex CLI ("codex") on PATH, set CODEX_BIN, or run with backend="claude" or backend="agy".',
+      pi: 'Install Pi ("pi") and ensure it is on PATH.',
+    };
+    return `run_agent: "${binary}" binary not found (ENOENT). ${remediation[params.backend]}`;
+  }
+  if (res.errorCode) return `run_agent: failed to spawn "${binary}": ${res.errorMessage ?? res.errorCode}`;
+  if (res.aborted) return `run_agent: aborted "${params.agent}" on backend "${params.backend}".`;
+  if (res.timedOut) {
+    return `run_agent: "${params.agent}" on backend "${params.backend}" timed out after ${params.timeoutSeconds}s.`;
+  }
+  return undefined;
+}
+
+async function finalizeRunAgentResult(
+  pluginRoot: string,
+  params: ValidatedRunAgentParams,
+  binary: string,
+  childEnv: NodeJS.ProcessEnv,
+  res: CommandResult,
+  authoritative: boolean,
+): Promise<ToolTextResult<RunAgentDetails>> {
+  const verdict =
+    REVIEW_GATES.has(params.agent) && (res.exitCode ?? 1) === 0
+      ? await validateGateVerdict(params.agent, res.stdout, pluginRoot, params.workDir, childEnv)
+      : undefined;
+  return formatRunAgentResult(params, binary, res, authoritative, verdict);
+}
+
+async function finalizeAsyncCommand(
+  pluginRoot: string,
+  params: ValidatedRunAgentParams,
+  binary: string,
+  childEnv: NodeJS.ProcessEnv,
+  res: CommandResult,
+  authoritative: boolean,
+): Promise<SettledJobResult> {
+  const errMsg = formatCommandError(params, binary, res);
+  if (errMsg) {
+    const status = res.aborted ? "aborted" : res.timedOut ? "timed_out" : "failed";
+    return {
+      status,
+      text: errMsg,
+      details: {
+        status,
+        agent: params.agent,
+        backend: params.backend,
+        authoritative: false,
+        exitCode: res.exitCode ?? null,
+        error: errMsg,
+      },
+    };
+  }
+  const formatted = await finalizeRunAgentResult(pluginRoot, params, binary, childEnv, res, authoritative);
+  const status = formatted.details.exitCode === 0 ? "completed" : "failed";
+  return { status, text: formatted.content[0].text, details: { status, ...formatted.details } };
+}
+
 async function executeRunAgent(
   pluginRoot: string,
+  jobManager: JobManager,
   rawParams: unknown,
   signal: AbortSignal | undefined,
   defaultCwd: string,
-): Promise<{ content: [{ type: "text"; text: string }]; details: RunAgentDetails }> {
+): Promise<ToolTextResult<RunAgentDetails | RunAgentAsyncLaunchDetails>> {
   const params = validateRunAgentParams(rawParams, defaultCwd);
   const agentPath = path.join(pluginRoot, "agents", `${params.agent}.md`);
   if (!fs.existsSync(agentPath)) {
@@ -835,45 +926,40 @@ async function executeRunAgent(
   const assembledPrompt = assembleAgentPrompt(pluginRoot, agentDef, params.prompt);
   const childEnv: NodeJS.ProcessEnv = { ...process.env, CLAUDE_PLUGIN_ROOT: pluginRoot };
   const { binary, args, stdin } = buildBackendInvocation(params, agentDef, assembledPrompt, childEnv);
+  const startCommand = (runSignal: AbortSignal | undefined) =>
+    runCommand(binary, args, {
+      cwd: params.workDir,
+      env: childEnv,
+      stdin,
+      timeoutMs: Math.round(params.timeoutSeconds * 1000),
+      signal: runSignal,
+    });
+
+  if (params.async) {
+    jobManager.assertCapacity();
+    const authoritative = await resolveGateAuthoritative(pluginRoot, defaultCwd, params, signal);
+    if (signal?.aborted) {
+      throw new Error(`run_agent: aborted "${params.agent}" on backend "${params.backend}".`);
+    }
+    return jobManager.launch({
+      agent: params.agent,
+      backend: params.backend,
+      start: startCommand,
+      finalize: (res) => finalizeAsyncCommand(pluginRoot, params, binary, childEnv, res, authoritative),
+    });
+  }
+
   const authoritative = await resolveGateAuthoritative(pluginRoot, defaultCwd, params, signal);
-
-  const res = await runCommand(binary, args, {
-    cwd: params.workDir,
-    env: childEnv,
-    stdin,
-    timeoutMs: Math.round(params.timeoutSeconds * 1000),
-    signal,
-  });
-
-  if (res.errorCode === "ENOENT") {
-    const remediation: Record<Backend, string> = {
-      claude: 'Install Claude Code ("claude") on PATH, or run with backend="agy" or backend="codex".',
-      agy: 'Install Antigravity CLI ("agy") on PATH, or run with backend="claude" or backend="codex".',
-      codex: 'Install Codex CLI ("codex") on PATH, set CODEX_BIN, or run with backend="claude" or backend="agy".',
-      pi: 'Install Pi ("pi") and ensure it is on PATH.',
-    };
-    throw new Error(`run_agent: "${binary}" binary not found (ENOENT). ${remediation[params.backend]}`);
-  }
-  if (res.errorCode) {
-    throw new Error(`run_agent: failed to spawn "${binary}": ${res.errorMessage ?? res.errorCode}`);
-  }
-  if (res.aborted) {
-    throw new Error(`run_agent: aborted "${params.agent}" on backend "${params.backend}".`);
-  }
-  if (res.timedOut) {
-    throw new Error(`run_agent: "${params.agent}" on backend "${params.backend}" timed out after ${params.timeoutSeconds}s.`);
-  }
-
-  const verdict =
-    REVIEW_GATES.has(params.agent) && (res.exitCode ?? 1) === 0
-      ? await validateGateVerdict(params.agent, res.stdout, pluginRoot, params.workDir, childEnv)
-      : undefined;
-  return formatRunAgentResult(params, binary, res, authoritative, verdict);
+  const res = await startCommand(signal);
+  const errMsg = formatCommandError(params, binary, res);
+  if (errMsg) throw new Error(errMsg);
+  return finalizeRunAgentResult(pluginRoot, params, binary, childEnv, res, authoritative);
 }
 
 export default function devTeamExtension(pi: ExtensionAPI, options?: ExtensionOptions): void {
   const pluginRoot = options?.pluginRoot ?? DEFAULT_PLUGIN_ROOT;
   const contextCache = new Map<string, string>();
+  const jobManager = createJobManager(pi as unknown as PiMessageSender);
 
   pi.on("before_agent_start", async (event, ctx) => {
     const notifyWarn = (message: string): void => {
@@ -894,12 +980,25 @@ export default function devTeamExtension(pi: ExtensionAPI, options?: ExtensionOp
     return runBashHooks(pluginRoot, input?.command, ctx.cwd);
   });
 
+  pi.on("session_shutdown", async () => {
+    await jobManager.shutdown();
+  });
+
   pi.registerTool({
     name: "run_agent",
     label: "Run dev-team agent",
     description:
-      "Run a canonical dev-team subagent (implementer, five review gates, or cold-reader) on pi, claude, agy, or codex backends.",
+      "Run a canonical dev-team subagent (implementer, five review gates, cold-reader, or researcher) on pi, claude, agy, or codex backends, synchronously or in the background (async: true).",
     parameters: RUN_AGENT_SCHEMA as unknown as TSchema,
-    execute: (_toolCallId, rawParams, signal, _onUpdate, ctx) => executeRunAgent(pluginRoot, rawParams, signal, ctx.cwd),
+    execute: (_toolCallId, rawParams, signal, _onUpdate, ctx) =>
+      executeRunAgent(pluginRoot, jobManager, rawParams, signal, ctx.cwd),
+  });
+
+  pi.registerTool({
+    name: "manage_agents",
+    label: "Manage background dev-team agents",
+    description: "List, wait for, or cancel background run_agent jobs started with async: true.",
+    parameters: MANAGE_AGENTS_SCHEMA as unknown as TSchema,
+    execute: (_toolCallId, rawParams, signal) => jobManager.manage(rawParams, signal),
   });
 }

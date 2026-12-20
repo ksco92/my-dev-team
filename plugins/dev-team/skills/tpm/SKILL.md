@@ -200,12 +200,14 @@ substance before reverting it.
 **Under Pi** (`PI_CODING_AGENT=true`) use the `run_agent` tool registered by the `my-dev-team` Pi
 package instead of `Agent`. Resolve `(Model, Effort, Backend)` from the active `pi` `## Models`
 table, staying on `backend: "pi"` unless a row's `Backend` explicitly names another harness, and
-pass `model` and `effort` when configured. For `trivial` local pre-flight, run non-authoritative
-gate self-checks with `selfCheck: true` (never record those in `gate-ledger`). For authoritative
-merge-blocking verdicts, run each review gate with its resolved `Backend`, `Model`, and `Effort`
-(`standard-gates` or `top-gates`; `security-reviewer` always uses `top-gates`), confirm
-`details.authoritative` and `details.verdictValid` are `true`, and record the verdict with
-`gate-ledger`.
+pass `model` and `effort` when configured. Pass `async: true` on `run_agent` to run independent
+subagents or gates concurrently without blocking the turn (completions wake the session via
+`sendMessage`), and use `manage_agents` to `list`, `wait`, or `cancel` background jobs. For
+`trivial` local pre-flight, run non-authoritative gate self-checks with `selfCheck: true` (never
+record those in `gate-ledger`). For authoritative merge-blocking verdicts, run each review gate with
+its resolved `Backend`, `Model`, and `Effort` (`standard-gates` or `top-gates`; `security-reviewer`
+always uses `top-gates`), confirm `details.authoritative` and `details.verdictValid` are `true`, and
+record the verdict with `gate-ledger`.
 
 **Under Antigravity** substitute `invoke_subagent` for `Agent` (reading `Model` from the active
 `antigravity` `## Models` table, ignoring `Effort` where the tool does not expose one, and staying

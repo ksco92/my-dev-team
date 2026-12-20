@@ -109,6 +109,8 @@ stdout_var="${prefix}_STUB_STDOUT"
 stderr_var="${prefix}_STUB_STDERR"
 exit_var="${prefix}_STUB_EXIT"
 marker_var="${prefix}_STUB_SLEEP_MARKER"
+sleep_sec_var="${prefix}_STUB_SLEEP_SEC"
+log_var="${prefix}_STUB_LOG"
 trap_var="${prefix}_STUB_TRAP_TERM_LOG"
 write_file_var="${prefix}_STUB_WRITE_FILE"
 write_content_var="${prefix}_STUB_WRITE_CONTENT"
@@ -124,6 +126,11 @@ if [[ -n "${!write_file_var:-}" ]]; then
   printf '%s' "${!write_content_var:-}" >"${!write_file_var}"
 fi
 
+stub_log="${!log_var:-}"
+if [[ -n "$stub_log" ]]; then
+  printf 'START:%s\n' "$$" >>"$stub_log"
+fi
+
 trap_log="${!trap_var:-}"
 if [[ -n "$trap_log" ]]; then
   exec node -e 'const fs=require("node:fs");let t;process.on("SIGTERM",()=>{fs.appendFileSync(process.argv[1],"TERM\n");if(!t)t=setTimeout(()=>process.exit(0),350);});setTimeout(()=>process.exit(0),5000);' "$trap_log"
@@ -132,6 +139,13 @@ sleep_marker="${!marker_var:-}"
 if [[ -n "$sleep_marker" ]]; then
   (sleep 1.2; touch "$sleep_marker") &
   wait
+fi
+sleep_sec="${!sleep_sec_var:-}"
+if [[ -n "$sleep_sec" ]]; then
+  sleep "$sleep_sec"
+fi
+if [[ -n "$stub_log" ]]; then
+  printf 'END:%s\n' "$$" >>"$stub_log"
 fi
 if [[ -n "${!stderr_var:-}" ]]; then
   printf '%s\n' "${!stderr_var}" >&2
@@ -240,10 +254,12 @@ const {
 } = process.env;
 
 const { default: devTeamExtension, resolveCodexBinary } = await import(pathToFileURL(EXT).href);
+const { createJobManager } = await import(pathToFileURL(path.join(path.dirname(EXT), "job-manager.ts")).href);
 
-function createHarness(options) {
+function createHarness(options, sendMessageImpl) {
   const handlers = new Map();
   const tools = new Map();
+  const messages = [];
   const api = {
     on(event, fn) {
       handlers.set(event, fn);
@@ -251,9 +267,14 @@ function createHarness(options) {
     registerTool(def) {
       tools.set(def.name, def);
     },
+    sendMessage(message, opts) {
+      messages.push({ message, options: opts });
+      if (sendMessageImpl) return sendMessageImpl(message, opts);
+      return undefined;
+    },
   };
   devTeamExtension(api, options);
-  return { handlers, tools };
+  return { handlers, tools, messages };
 }
 
 let passed = 0;
@@ -625,7 +646,7 @@ await test("run_agent defaults implementer to pi backend with write tools and st
     assert.ok(args.includes("--print") && args.includes("--no-session") && args.includes("--no-extensions"));
     assert.equal(args[args.indexOf("-e") + 1], EXT);
     assert.equal(args[args.indexOf("--tools") + 1], "read,write,edit,find,ls,grep,bash");
-    assert.equal(args[args.indexOf("--exclude-tools") + 1], "run_agent");
+    assert.equal(args[args.indexOf("--exclude-tools") + 1], "run_agent,manage_agents");
     assert.ok(!args.includes("--model"));
     assert.ok(!args.includes("--thinking"));
     assert.ok(stdinText.includes(`Plugin root (CLAUDE_PLUGIN_ROOT): ${PLUGIN}`));
@@ -1474,6 +1495,510 @@ await test("run_agent timeout and abort racing against a SIGTERM-trapping child 
     }
     const terms = fs.readFileSync(abortFirstLog, "utf8").trim().split("\n").filter(Boolean);
     assert.equal(terms.length, 1);
+  });
+});
+
+// --- researcher agent across all four backends ---
+await test("run_agent supports researcher across pi, claude, agy, and codex with read-only enforcement", async () => {
+  await assert.rejects(
+    () => callAgent({ agent: "researcher", backend: "claude", prompt: "Investigate API" }),
+    /alias/,
+  );
+  await assert.rejects(
+    () => callAgent({ agent: "researcher", backend: "claude", model: "fable", prompt: "Investigate API" }),
+    /only allowed for cold-reader/,
+  );
+
+  await withStubEnv("PI", "stub-pi-researcher", { PI_STUB_STDOUT: "pi brief", PI_STUB_EXIT: "0" }, async (outDir) => {
+    const res = await callAgent({ agent: "researcher", prompt: "Check hooks" });
+    const args = readArgs(outDir);
+    const stdinText = fs.readFileSync(path.join(outDir, "stdin.txt"), "utf8");
+    assert.equal(args[args.indexOf("--tools") + 1], "read,find,ls,grep,bash");
+    assert.ok(!args.includes("--model"));
+    assert.ok(stdinText.includes("# Technical Researcher"));
+    assert.equal(res.details.backend, "pi");
+    assert.equal(res.details.authoritative, false);
+    assert.equal(res.details.verdictValid, undefined);
+    assert.ok(!res.content[0].text.includes("SELF-CHECK ONLY"));
+  });
+
+  await withStubEnv("CLAUDE", "stub-claude-researcher", { CLAUDE_STUB_STDOUT: "claude brief", CLAUDE_STUB_EXIT: "0" }, async (outDir) => {
+    const res = await callAgent({ agent: "researcher", backend: "claude", model: "sonnet", prompt: "Check docs" });
+    assert.deepEqual(readArgs(outDir), ["-p", "--model", "sonnet", "--tools", "Read,Glob,Grep,Bash,WebFetch,WebSearch"]);
+    assert.equal(res.details.backend, "claude");
+    assert.equal(res.details.authoritative, false);
+    assert.equal(res.details.verdictValid, undefined);
+    assert.ok(!res.content[0].text.includes("SELF-CHECK ONLY"));
+  });
+
+  await withStubEnv("AGY", "stub-agy-researcher", { AGY_STUB_STDOUT: "agy brief", AGY_STUB_EXIT: "0" }, async (outDir) => {
+    const res = await callAgent({ agent: "researcher", backend: "agy", prompt: "Check build" });
+    const args = readArgs(outDir);
+    assert.equal(args[args.indexOf("--mode") + 1], "plan");
+    assert.ok(!args.includes("--model"));
+    assert.equal(res.details.backend, "agy");
+    assert.equal(res.details.authoritative, false);
+    assert.ok(!res.content[0].text.includes("SELF-CHECK ONLY"));
+  });
+
+  await withStubEnv("CODEX", "stub-codex-researcher", { CODEX_STUB_STDOUT: "codex brief", CODEX_STUB_EXIT: "0" }, async (outDir) => {
+    const res = await callAgent({ agent: "researcher", backend: "codex", prompt: "Check tests" });
+    const args = readArgs(outDir);
+    assert.deepEqual(args, ["exec", "--sandbox", "read-only", "--ephemeral", "--color", "never", "-"]);
+    assert.equal(res.details.backend, "codex");
+    assert.equal(res.details.authoritative, false);
+    assert.ok(!res.content[0].text.includes("SELF-CHECK ONLY"));
+  });
+});
+
+// --- async run_agent, manage_agents, and session_shutdown ---
+await test("run_agent rejects non-boolean async parameter", async () => {
+  for (const bad of ["true", "false", 1, 0, null, {}]) {
+    await assert.rejects(
+      () => callAgent({ agent: "researcher", prompt: "Check", async: bad }),
+      /async must be a boolean/,
+    );
+  }
+});
+
+await test("run_agent async: true returns immediately, runs jobs in parallel, decouples launch signal, and wakes via sendMessage", async () => {
+  const overlapLog = path.join(TMP, "async-overlap.log");
+  const { tools, messages } = createHarness();
+  const runTool = tools.get("run_agent");
+  const manageTool = tools.get("manage_agents");
+  assert.ok(manageTool, "manage_agents tool should be registered");
+
+  await withStubEnv(
+    "PI",
+    "stub-pi-async-parallel",
+    { PI_STUB_STDOUT: "parallel research result", PI_STUB_EXIT: "0", PI_STUB_SLEEP_SEC: "0.35", PI_STUB_LOG: overlapLog },
+    async () => {
+      const launchCtrl = new AbortController();
+      const start = Date.now();
+      const launch1 = await runTool.execute(
+        "c-1",
+        { agent: "researcher", prompt: "Q1", async: true },
+        launchCtrl.signal,
+        undefined,
+        { cwd: TEST_REPO },
+      );
+      const launch2 = await runTool.execute(
+        "c-2",
+        { agent: "researcher", prompt: "Q2", async: true },
+        undefined,
+        undefined,
+        { cwd: TEST_REPO },
+      );
+      const launchElapsed = Date.now() - start;
+      assert.ok(launchElapsed < 250, `expected immediate async launch, took ${launchElapsed}ms`);
+      assert.equal(launch1.details.status, "running");
+      assert.equal(launch1.details.agent, "researcher");
+      assert.equal(launch1.details.backend, "pi");
+      assert.equal(launch1.details.authoritative, false);
+      assert.notEqual(launch1.details.jobId, launch2.details.jobId);
+
+      // Aborting the launch turn's signal after launch returns must not cancel job 1.
+      launchCtrl.abort();
+
+      const waited = await manageTool.execute("w-all", { action: "wait" }, undefined, undefined, { cwd: TEST_REPO });
+      assert.equal(waited.details.timedOut, false);
+      assert.equal(waited.details.jobs.length, 2);
+      assert.ok(waited.details.jobs.every((j) => j.status === "completed"));
+
+      const logLines = fs.readFileSync(overlapLog, "utf8").trim().split("\n");
+      assert.equal(logLines.length, 4);
+      assert.ok(logLines[0].startsWith("START:") && logLines[1].startsWith("START:"), `expected overlapping starts, got ${logLines.join(",")}`);
+
+      assert.equal(messages.length, 2);
+      for (const entry of messages) {
+        assert.equal(entry.message.customType, "dev-team-agent-result");
+        assert.equal(entry.message.display, true);
+        assert.ok(entry.message.content.includes("parallel research result"));
+        assert.equal(entry.message.details.status, "completed");
+        assert.deepEqual(entry.options, { triggerTurn: true, deliverAs: "followUp" });
+      }
+    },
+  );
+});
+
+await test("run_agent async: true validates review-gate verdicts, applies SELF-CHECK ONLY banner, and handles sendMessage failures", async () => {
+  const { tools, messages } = createHarness(undefined, () => {
+    throw new Error("simulated host unavailable");
+  });
+  const runTool = tools.get("run_agent");
+  const manageTool = tools.get("manage_agents");
+
+  await withStubEnv("CLAUDE", "stub-claude-async-gate", { CLAUDE_STUB_STDOUT: prPass, CLAUDE_STUB_EXIT: "0" }, async () => {
+    const passLaunch = await runTool.execute(
+      "g-1",
+      { agent: "pr-reviewer", backend: "claude", model: "sonnet", prompt: "Review", async: true },
+      undefined,
+      undefined,
+      { cwd: TEST_REPO },
+    );
+    const passRes = await manageTool.execute("g-w1", { action: "wait", jobId: passLaunch.details.jobId }, undefined, undefined, { cwd: TEST_REPO });
+    assert.equal(passRes.details.status, "completed");
+    assert.equal(passRes.details.authoritative, true);
+    assert.equal(passRes.details.verdictValid, true);
+    assert.ok(!passRes.content[0].text.includes("SELF-CHECK ONLY"));
+
+    process.env.CLAUDE_STUB_STDOUT = "No verdict block here";
+    const badLaunch = await runTool.execute(
+      "g-2",
+      { agent: "pr-reviewer", backend: "claude", model: "sonnet", selfCheck: true, prompt: "Review", async: true },
+      undefined,
+      undefined,
+      { cwd: TEST_REPO },
+    );
+    const badRes = await manageTool.execute("g-w2", { action: "wait", jobId: badLaunch.details.jobId }, undefined, undefined, { cwd: TEST_REPO });
+    assert.equal(badRes.details.status, "completed");
+    assert.equal(badRes.details.authoritative, false);
+    assert.equal(badRes.details.verdictValid, false);
+    assert.ok(badRes.content[0].text.includes("[SELF-CHECK ONLY - NON-AUTHORITATIVE:"));
+    assert.ok(badRes.content[0].text.includes("[VERDICT GUARD FAILED:"));
+    assert.equal(messages.length, 2);
+  });
+});
+
+await test("run_agent async: true records failed, ENOENT, and timed_out terminal states and tolerates async sendMessage rejection", async () => {
+  const { tools, messages } = createHarness(undefined, () => Promise.reject(new Error("async host rejection")));
+  const runTool = tools.get("run_agent");
+  const manageTool = tools.get("manage_agents");
+
+  await withStubEnv(
+    "PI",
+    "stub-pi-async-err",
+    { PI_STUB_STDOUT: "", PI_STUB_STDERR: "async boom", PI_STUB_EXIT: "2" },
+    async () => {
+      const failLaunch = await runTool.execute(
+        "f-1",
+        { agent: "researcher", prompt: "Fail", async: true },
+        undefined,
+        undefined,
+        { cwd: TEST_REPO },
+      );
+      const failRes = await manageTool.execute("f-w1", { action: "wait", jobId: failLaunch.details.jobId }, undefined, undefined, { cwd: TEST_REPO });
+      assert.equal(failRes.details.status, "failed");
+      assert.equal(failRes.details.exitCode, 2);
+      assert.ok(failRes.content[0].text.includes("async boom"));
+
+      process.env.PI_STUB_EXIT = "0";
+      process.env.PI_STUB_SLEEP_SEC = "2";
+      const toLaunch = await runTool.execute(
+        "f-2",
+        { agent: "researcher", prompt: "Timeout", timeoutSeconds: 0.2, async: true },
+        undefined,
+        undefined,
+        { cwd: TEST_REPO },
+      );
+      const toRes = await manageTool.execute("f-w2", { action: "wait", jobId: toLaunch.details.jobId }, undefined, undefined, { cwd: TEST_REPO });
+      assert.equal(toRes.details.status, "timed_out");
+      assert.equal(toRes.details.authoritative, false);
+      assert.ok(toRes.content[0].text.includes("timed out"));
+    },
+  );
+
+  process.env.PATH = NO_JQ_BIN;
+  try {
+    const enoentLaunch = await runTool.execute(
+      "f-3",
+      { agent: "researcher", backend: "pi", prompt: "Missing bin", async: true },
+      undefined,
+      undefined,
+      { cwd: TEST_REPO },
+    );
+    const enoentRes = await manageTool.execute("f-w3", { action: "wait", jobId: enoentLaunch.details.jobId });
+    assert.equal(enoentRes.details.status, "failed");
+    assert.equal(enoentRes.details.authoritative, false);
+    assert.equal(enoentRes.details.exitCode, null);
+    assert.ok(enoentRes.content[0].text.includes('"pi" binary not found'));
+  } finally {
+    process.env.PATH = origPath;
+  }
+
+  assert.equal(messages.length, 3);
+  assert.equal(messages[0].message.details.status, "failed");
+  assert.equal(messages[1].message.details.status, "timed_out");
+  assert.equal(messages[2].message.details.status, "failed");
+});
+
+await test("manage_agents validates params and supports list, non-destructive wait timeout/abort, and cancel", async () => {
+  const { tools, messages } = createHarness();
+  const runTool = tools.get("run_agent");
+  const manageTool = tools.get("manage_agents");
+
+  await assert.rejects(() => manageTool.execute("m-1", { action: "bogus" }), /unknown action/);
+  await assert.rejects(() => manageTool.execute("m-2", { action: "list", jobId: "" }), /jobId must be a non-empty string/);
+  await assert.rejects(() => manageTool.execute("m-3", { action: "list", jobId: 42 }), /jobId must be a non-empty string/);
+  await assert.rejects(() => manageTool.execute("m-4", { action: "list", jobId: "job-999" }), /unknown jobId "job-999".*list/);
+  for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 3601, "10"]) {
+    await assert.rejects(() => manageTool.execute("m-5", { action: "wait", timeoutSeconds: bad }), /timeoutSeconds/);
+  }
+
+  const emptyList = await manageTool.execute("m-6", { action: "list" });
+  assert.equal(emptyList.content[0].text, "No tracked jobs.");
+  assert.deepEqual(emptyList.details.jobs, []);
+
+  const emptyWait = await manageTool.execute("m-7", { action: "wait" });
+  assert.deepEqual(emptyWait.details.jobs, []);
+  assert.equal(emptyWait.details.timedOut, false);
+
+  const emptyCancel = await manageTool.execute("m-7b", { action: "cancel" });
+  assert.deepEqual(emptyCancel.details.cancelled, []);
+
+  await withStubEnv(
+    "PI",
+    "stub-pi-manage",
+    { PI_STUB_STDOUT: "survived wait", PI_STUB_EXIT: "0", PI_STUB_SLEEP_SEC: "0.45" },
+    async () => {
+      const launched = await runTool.execute(
+        "m-8",
+        { agent: "researcher", prompt: "Slow research", async: true },
+        undefined,
+        undefined,
+        { cwd: TEST_REPO },
+      );
+      const id = launched.details.jobId;
+
+      const listRunning = await manageTool.execute("m-9", { action: "list", jobId: id });
+      assert.equal(listRunning.details.status, "running");
+
+      const waitTimeout = await manageTool.execute("m-10", { action: "wait", jobId: id, timeoutSeconds: 0.08 });
+      assert.equal(waitTimeout.details.timedOut, true);
+      assert.equal(waitTimeout.details.status, "running");
+
+      const waitAllTimeout = await manageTool.execute("m-10b", { action: "wait", timeoutSeconds: 0.08 });
+      assert.equal(waitAllTimeout.details.timedOut, true);
+      assert.ok(waitAllTimeout.content[0].text.includes(id));
+
+      const waitCtrl = new AbortController();
+      const abortTimer = setTimeout(() => waitCtrl.abort(), 60);
+      try {
+        await assert.rejects(
+          () => manageTool.execute("m-11", { action: "wait", jobId: id }, waitCtrl.signal),
+          /wait aborted/,
+        );
+      } finally {
+        clearTimeout(abortTimer);
+      }
+
+      const waitAllCtrl = new AbortController();
+      waitAllCtrl.abort();
+      await assert.rejects(
+        () => manageTool.execute("m-11b", { action: "wait" }, waitAllCtrl.signal),
+        /wait aborted/,
+      );
+
+      // Job survived wait timeouts and AbortSignals and completes cleanly.
+      const finalRes = await manageTool.execute("m-12", { action: "wait", jobId: id });
+      assert.equal(finalRes.details.status, "completed");
+      assert.equal(finalRes.content[0].text, "survived wait");
+
+      const listDone = await manageTool.execute("m-13", { action: "list", jobId: id });
+      assert.equal(listDone.details.status, "completed");
+      assert.equal(listDone.content[0].text, "survived wait");
+
+      const listAll = await manageTool.execute("m-14", { action: "list" });
+      assert.equal(listAll.details.jobs.length, 1);
+      assert.ok(listAll.content[0].text.includes(id));
+
+      // Cancelling an already-completed job reports cleanly without error.
+      const cancelDone = await manageTool.execute("m-15", { action: "cancel", jobId: id });
+      assert.equal(cancelDone.details.status, "completed");
+      assert.ok(cancelDone.content[0].text.includes("already completed"));
+      assert.equal(messages.length, 1);
+    },
+  );
+});
+
+await test("manage_agents cancel kills grandchild process trees and suppresses sendMessage wakeup", async () => {
+  const { tools, messages } = createHarness();
+  const runTool = tools.get("run_agent");
+  const manageTool = tools.get("manage_agents");
+  const marker1 = path.join(TMP, "cancel-single-marker");
+  const marker2 = path.join(TMP, "cancel-all-marker");
+
+  await withStubEnv("PI", "stub-pi-cancel-single", { PI_STUB_SLEEP_MARKER: marker1 }, async () => {
+    const job1 = await runTool.execute("c-s1", { agent: "researcher", prompt: "Hold", async: true }, undefined, undefined, { cwd: TEST_REPO });
+    await new Promise((r) => setTimeout(r, 120));
+    const cancelled = await manageTool.execute("c-s2", { action: "cancel", jobId: job1.details.jobId });
+    assert.equal(cancelled.details.status, "aborted");
+  });
+
+  await withStubEnv("PI", "stub-pi-cancel-all", { PI_STUB_SLEEP_MARKER: marker2 }, async () => {
+    await runTool.execute("c-a1", { agent: "researcher", prompt: "Hold 1", async: true }, undefined, undefined, { cwd: TEST_REPO });
+    await runTool.execute("c-a2", { agent: "researcher", prompt: "Hold 2", async: true }, undefined, undefined, { cwd: TEST_REPO });
+    await new Promise((r) => setTimeout(r, 120));
+    const cancelledAll = await manageTool.execute("c-a3", { action: "cancel" });
+    assert.equal(cancelledAll.details.cancelled.length, 2);
+    assert.ok(cancelledAll.details.jobs.every((j) => j.status === "aborted"));
+  });
+
+  await new Promise((r) => setTimeout(r, 1300));
+  assert.equal(fs.existsSync(marker1), false, "cancelled single job grandchild must not survive");
+  assert.equal(fs.existsSync(marker2), false, "cancel-all job grandchildren must not survive");
+  assert.equal(messages.length, 0, "cancelled jobs must suppress sendMessage wakeup");
+});
+
+await test("run_agent enforces MAX_CONCURRENT_JOBS (16) and prunes oldest terminal jobs past MAX_STORED_JOBS (64)", async () => {
+  const { tools } = createHarness();
+  const runTool = tools.get("run_agent");
+  const manageTool = tools.get("manage_agents");
+
+  await withStubEnv("PI", "stub-pi-cap", { PI_STUB_SLEEP_SEC: "5", PI_STUB_STDOUT: "ok" }, async () => {
+    try {
+      for (let i = 0; i < 16; i += 1) {
+        const res = await runTool.execute(`cap-${i}`, { agent: "researcher", prompt: `J${i}`, async: true }, undefined, undefined, { cwd: TEST_REPO });
+        assert.equal(res.details.status, "running");
+      }
+      await assert.rejects(
+        () => runTool.execute("cap-17", { agent: "researcher", prompt: "Over cap", async: true }, undefined, undefined, { cwd: TEST_REPO }),
+        /maximum concurrent background jobs \(16\).*manage_agents/,
+      );
+    } finally {
+      await manageTool.execute("cap-cancel", { action: "cancel" });
+    }
+  });
+
+  const { tools: pruneTools } = createHarness();
+  const pRun = pruneTools.get("run_agent");
+  const pManage = pruneTools.get("manage_agents");
+
+  await withStubEnv("PI", "stub-pi-prune", { PI_STUB_STDOUT: "fast", PI_STUB_EXIT: "0" }, async () => {
+    // Keep job-1 running while 64 more jobs complete to confirm running jobs are never pruned.
+    process.env.PI_STUB_SLEEP_SEC = "5";
+    const longJob = await pRun.execute("p-long", { agent: "researcher", prompt: "Long", async: true }, undefined, undefined, { cwd: TEST_REPO });
+    delete process.env.PI_STUB_SLEEP_SEC;
+
+    try {
+      for (let batch = 0; batch < 5; batch += 1) {
+        const batchSize = batch < 4 ? 15 : 4;
+        const ids = [];
+        for (let i = 0; i < batchSize; i += 1) {
+          const r = await pRun.execute(`p-${batch}-${i}`, { agent: "researcher", prompt: "Fast", async: true }, undefined, undefined, { cwd: TEST_REPO });
+          ids.push(r.details.jobId);
+        }
+        await Promise.all(ids.map((id) => pManage.execute(`pw-${id}`, { action: "wait", jobId: id })));
+      }
+      const listed = await pManage.execute("p-list", { action: "list" });
+      assert.equal(listed.details.jobs.length, 64);
+      assert.equal(listed.details.jobs[0].jobId, longJob.details.jobId);
+      assert.equal(listed.details.jobs[0].status, "running");
+      // job-2 (oldest terminal job) was pruned to keep size at 64.
+      await assert.rejects(() => pManage.execute("p-gone", { action: "list", jobId: "job-2" }), /unknown jobId "job-2"/);
+    } finally {
+      await pManage.execute("p-cancel", { action: "cancel" });
+    }
+  });
+});
+
+await test("session_shutdown kills all running background child process trees, suppresses sendMessage, and blocks new launches", async () => {
+  const { handlers, tools, messages } = createHarness();
+  const onShutdown = handlers.get("session_shutdown");
+  assert.equal(typeof onShutdown, "function");
+  const runTool = tools.get("run_agent");
+  const marker = path.join(TMP, "shutdown-grandchild-marker");
+
+  await withStubEnv("PI", "stub-pi-shutdown", { PI_STUB_SLEEP_MARKER: marker }, async () => {
+    await runTool.execute("sh-1", { agent: "researcher", prompt: "Hold 1", async: true }, undefined, undefined, { cwd: TEST_REPO });
+    await runTool.execute("sh-2", { agent: "researcher", prompt: "Hold 2", async: true }, undefined, undefined, { cwd: TEST_REPO });
+    await new Promise((r) => setTimeout(r, 120));
+    await onShutdown();
+
+    await assert.rejects(
+      () => runTool.execute("sh-3", { agent: "researcher", prompt: "After shutdown", async: true }, undefined, undefined, { cwd: TEST_REPO }),
+      /shutting down/,
+    );
+  });
+
+  await new Promise((r) => setTimeout(r, 1300));
+  assert.equal(fs.existsSync(marker), false, "session_shutdown must terminate grandchild process trees");
+  assert.equal(messages.length, 0, "session_shutdown must suppress sendMessage wakeups");
+});
+
+await test("run_agent async: true handles synchronous spawn throws (NUL byte) and finalize rejections without leaking job slots", async () => {
+  const { tools, messages } = createHarness();
+  const runTool = tools.get("run_agent");
+  const manageTool = tools.get("manage_agents");
+
+  await withStubEnv("AGY", "stub-agy-nul", { AGY_STUB_STDOUT: "ok", AGY_STUB_EXIT: "0" }, async () => {
+    const launched = await runTool.execute(
+      "nul-1",
+      { agent: "researcher", backend: "agy", prompt: "check\0null", async: true },
+      undefined,
+      undefined,
+      { cwd: TEST_REPO },
+    );
+    const waited = await manageTool.execute("nul-w", { action: "wait", jobId: launched.details.jobId });
+    assert.equal(waited.details.status, "failed");
+    assert.equal(waited.details.authoritative, false);
+    assert.ok(waited.content[0].text.includes("failed to spawn"));
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].message.details.status, "failed");
+  });
+
+  await withStubEnv("PI", "stub-pi-slot-free", { PI_STUB_SLEEP_SEC: "5", PI_STUB_STDOUT: "ok" }, async () => {
+    try {
+      for (let i = 0; i < 16; i += 1) {
+        const res = await runTool.execute(`slot-${i}`, { agent: "researcher", prompt: `S${i}`, async: true }, undefined, undefined, { cwd: TEST_REPO });
+        assert.equal(res.details.status, "running");
+      }
+    } finally {
+      await manageTool.execute("slot-cancel", { action: "cancel" });
+    }
+  });
+
+  const jmMessages = [];
+  const jm = createJobManager({ sendMessage: (message, options) => jmMessages.push({ message, options }) });
+  const bad = jm.launch({
+    agent: "researcher",
+    backend: "pi",
+    start: async () => ({}),
+    finalize: async () => {
+      throw new Error("boom in finalize");
+    },
+  });
+  const badRes = await jm.manage({ action: "wait", jobId: bad.details.jobId }, undefined);
+  assert.equal(badRes.details.status, "failed");
+  assert.equal(badRes.details.authoritative, false);
+  assert.equal(badRes.details.exitCode, 1);
+  assert.equal(badRes.details.error, "boom in finalize");
+  assert.equal(badRes.content[0].text, "boom in finalize");
+  assert.equal(jmMessages.length, 1);
+  assert.equal(jmMessages[0].message.details.status, "failed");
+});
+
+await test("manage_agents wait returns completed results when wait timeout fires during slow sendMessage settlement", async () => {
+  const slowSend = () => new Promise((resolve) => setTimeout(resolve, 300));
+  const { tools } = createHarness(undefined, slowSend);
+  const runTool = tools.get("run_agent");
+  const manageTool = tools.get("manage_agents");
+
+  await withStubEnv("PI", "stub-pi-slow-send", { PI_STUB_STDOUT: "finished fast", PI_STUB_EXIT: "0" }, async () => {
+    const single = await runTool.execute(
+      "ss-1",
+      { agent: "researcher", prompt: "Fast single", async: true },
+      undefined,
+      undefined,
+      { cwd: TEST_REPO },
+    );
+    const singleWait = await manageTool.execute("ss-w1", {
+      action: "wait",
+      jobId: single.details.jobId,
+      timeoutSeconds: 0.12,
+    });
+    assert.equal(singleWait.details.status, "completed");
+    assert.equal(singleWait.details.timedOut, undefined);
+    assert.equal(singleWait.content[0].text, "finished fast");
+
+    await runTool.execute("ss-2", { agent: "researcher", prompt: "Fast multi 1", async: true }, undefined, undefined, { cwd: TEST_REPO });
+    await runTool.execute("ss-3", { agent: "researcher", prompt: "Fast multi 2", async: true }, undefined, undefined, { cwd: TEST_REPO });
+    const multiWait = await manageTool.execute("ss-w2", { action: "wait", timeoutSeconds: 0.12 });
+    assert.equal(multiWait.details.timedOut, false);
+    assert.equal(multiWait.details.jobs.length, 2);
+    assert.ok(multiWait.details.jobs.every((j) => j.status === "completed"));
+    assert.ok(!multiWait.content[0].text.includes("still running:"));
+    assert.ok(multiWait.content[0].text.includes("finished fast"));
   });
 });
 

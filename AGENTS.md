@@ -12,14 +12,15 @@ See the root README for what this repo is.
 - `plugins/dev-team/.claude-plugin/`, the plugin manifest.
 - `plugins/dev-team/.codex-plugin/`, the Codex plugin manifest.
 - `plugins/dev-team/skills/`, the TPM, PM, audit, lessons, and three review-gate skills.
-- `plugins/dev-team/agents/`, the implementer, reviewer, and cold-reader agent definitions.
+- `plugins/dev-team/agents/`, the implementer, reviewer, cold-reader, and researcher agent
+  definitions.
 - `plugins/dev-team/context/`, the stack guides, TPM procedure references, harness policy,
   `DEV_PROCESS.md` contract, and built-in default process.
 - `plugins/dev-team/hooks/`, the merge-gate, attribution-guard, verdict-guard, session-context,
   Antigravity adapter (`agy-hook.sh`), and Codex adapter (`codex-hook.sh`) Bash hooks and
   `hooks.json`.
-- `plugins/dev-team/pi/`, the Pi extension adapter (`dev-team.ts`) delegating hooks and registering
-  `run_agent`.
+- `plugins/dev-team/pi/`, the Pi extension adapter (`dev-team.ts`) and background job manager
+  (`job-manager.ts`) delegating hooks and registering `run_agent` and `manage_agents`.
 - `plugins/dev-team/bin/`, the gate-ledger, dev-process, lesson-lint, preflight-scan, Antigravity
   installer (`install-agy`), and Codex installer (`install-codex`) scripts.
 - `plugins/dev-team/templates/`, the blank `DEV_PROCESS.md`.

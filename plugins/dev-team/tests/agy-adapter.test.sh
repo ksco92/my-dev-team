@@ -142,6 +142,10 @@ check "agent stub sets subagent: true and omits Claude model" \
   "$(grep -c '^subagent: true$' "$target/agents/pr-reviewer.md"):$(grep -c '^model:' "$target/agents/pr-reviewer.md")" "1:0"
 check "code-health-reviewer stub references preloaded skill" \
   "$(grep -c 'skills/code-health/SKILL.md' "$target/agents/code-health-reviewer.md")" "1"
+check "researcher stub stays read-only plus command and search tools" \
+  "$(grep -c '^tools: \[read_file, run_command, manage_task, search_web\]$' "$target/agents/researcher.md")" "1"
+check "researcher stub sets subagent: true and omits model" \
+  "$(grep -c '^subagent: true$' "$target/agents/researcher.md"):$(grep -c '^model:' "$target/agents/researcher.md")" "1:0"
 
 # Re-run idempotency and stale-agent cleanup.
 touch "$target/agents/stale-removed-agent.md"
