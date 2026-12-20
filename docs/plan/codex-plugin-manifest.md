@@ -32,7 +32,7 @@ Codex-aware attribution and preflight hygiene rules.
     `DOC005`, and `DOC006` check Codex plugin manifests for license, version, and description
     parity.
   - Add `codex` to `TASK_LEFTOVER_RE` (`AI001`, line 58) alongside `claude|gpt|chatgpt|gemini`.
-  - Add Codex session/rollout transcript patterns (`^\.codex/rollout.*\.jsonl$` and
+  - Add Codex session/rollout transcript patterns (`^\.codex/rollout[^/]*\.jsonl$` and
     `^\.codex/sessions/`) to `TRANSCRIPT_PATTERNS` (`AI005`, lines 132-139).
 - [ ] Update `README.md` status version, `plugins/dev-team/.claude-plugin/plugin.json`,
       `plugins/dev-team/.codex-plugin/plugin.json`, and root `package.json` version together

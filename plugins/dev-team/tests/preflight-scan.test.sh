@@ -763,8 +763,8 @@ git_clean "$codex_repo" checkout -q -b feat/codex-bad
 printf '"""Leaked."""\n# generated %s codex\nVALUE = 2\n' "by" >"$codex_repo/src/codex_bad.py"
 printf '{}\n' >"$codex_repo/.codex/rollout.jsonl"
 printf '{}\n' >"$codex_repo/.codex/sessions/s1.jsonl"
-mkdir -p "$codex_repo/.codex/nested"
-printf '{}\n' >"$codex_repo/.codex/nested/rollout.jsonl"
+mkdir -p "$codex_repo/.codex/rollout"
+printf '{}\n' >"$codex_repo/.codex/rollout/nested.jsonl"
 cat >"$codex_repo/plugins/demo/.codex-plugin/plugin.json" <<'JSON'
 {
   "name": "demo",
