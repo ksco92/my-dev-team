@@ -192,7 +192,7 @@ PY
 cmd_record() {
   [[ $# -eq 7 ]] || usage
   local repo="$1" id="$2" gate="$3" verdict="$4" findings="$5" head="$6" model="$7"
-  [[ "$model" =~ ^[A-Za-z0-9._:-]+(/[A-Za-z0-9._:-]+)*(@(off|minimal|low|medium|high|xhigh|max))?$ ]] || { echo "gate-ledger: model must be <model> or <model>@<effort>" >&2; exit 2; }
+  [[ "$model" =~ ^[A-Za-z0-9._:-]+(/[A-Za-z0-9._:-]+)*(@(off|minimal|low|medium|high|xhigh|max|ultra))?$ ]] || { echo "gate-ledger: model must be <model> or <model>@<effort>" >&2; exit 2; }
   is_known_gate "$gate" || { echo "gate-ledger: unknown gate '$gate'" >&2; exit 2; }
   case "$verdict" in PASS|FAIL|BLOCKED) ;; *) echo "gate-ledger: verdict must be PASS|FAIL|BLOCKED" >&2; exit 2 ;; esac
   [[ "$findings" =~ ^[0-9]+$ ]] || { echo "gate-ledger: findings must be an integer" >&2; exit 2; }

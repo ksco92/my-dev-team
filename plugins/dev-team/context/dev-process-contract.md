@@ -199,5 +199,5 @@ Canonical roles (matched case-insensitively): `orchestrator`, `trivial`, `low`, 
 | Column    | Rule                                                                                                                                                  |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Model`   | Required non-empty harness alias, provider/model id, or `inherit`                                                                                     |
-| `Effort`  | Optional reasoning effort (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) or blank for the harness default                                |
+| `Effort`  | Optional reasoning effort (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`) or blank for the harness default                       |
 | `Backend` | Optional; defaults to the normalized lowercase active harness when blank. Cross-harness delegation runs only when it explicitly names another harness |

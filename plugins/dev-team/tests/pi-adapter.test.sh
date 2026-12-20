@@ -18,6 +18,7 @@ mkdir -p "$HOME"
 export GATE_LEDGER_ROOT="$TMP/ledger"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 unset GATE_LEDGER_GATES
+unset CODEX_BIN
 
 pass=0
 fail=0
@@ -141,7 +142,7 @@ fi
 exit "${!exit_var:-0}"
 EOF
 chmod +x "$STUB_BIN/agent-stub.sh"
-for bin in pi claude agy; do
+for bin in pi claude agy codex; do
   ln -s "$STUB_BIN/agent-stub.sh" "$STUB_BIN/$bin"
 done
 
@@ -238,7 +239,7 @@ const {
   NO_JQ_BIN,
 } = process.env;
 
-const { default: devTeamExtension } = await import(pathToFileURL(EXT).href);
+const { default: devTeamExtension, resolveCodexBinary } = await import(pathToFileURL(EXT).href);
 
 function createHarness(options) {
   const handlers = new Map();
@@ -510,6 +511,10 @@ await test("run_agent rejects flag-like model strings starting with -", async ()
     () => callAgent({ agent: "pr-reviewer", backend: "agy", prompt: "review", model: "-p" }),
     /invalid model/,
   );
+  await assert.rejects(
+    () => callAgent({ agent: "pr-reviewer", backend: "codex", prompt: "review", model: "-m" }),
+    /invalid model/,
+  );
 });
 
 await test("run_agent (claude) rejects versioned model IDs, inherit, and enforces policy", async () => {
@@ -568,7 +573,9 @@ await test("run_agent rejects non-boolean selfCheck", async () => {
 });
 
 await test("run_agent surfaces clear ENOENT remediation naming the missing binary", async () => {
+  const prevCodexBin = process.env.CODEX_BIN;
   process.env.PATH = NO_JQ_BIN;
+  process.env.CODEX_BIN = path.join(TMP, "missing-codex");
   try {
     await assert.rejects(
       () => callAgent({ agent: "pr-reviewer", backend: "claude", prompt: "review" }),
@@ -579,11 +586,17 @@ await test("run_agent surfaces clear ENOENT remediation naming the missing binar
       /"agy" binary not found/,
     );
     await assert.rejects(
+      () => callAgent({ agent: "pr-reviewer", backend: "codex", prompt: "review" }),
+      /missing-codex" binary not found.*CODEX_BIN/,
+    );
+    await assert.rejects(
       () => callAgent({ agent: "implementer", backend: "pi", prompt: "build" }),
       /"pi" binary not found/,
     );
   } finally {
     process.env.PATH = origPath;
+    if (prevCodexBin === undefined) delete process.env.CODEX_BIN;
+    else process.env.CODEX_BIN = prevCodexBin;
   }
 });
 
@@ -751,9 +764,9 @@ await test("run_agent (agy) uses --mode auto for implementer and --mode plan for
   });
 });
 
-await test("run_agent forwards effort across backends and treats model 'inherit' as omitting --model on pi and agy", async () => {
+await test("run_agent forwards effort across backends and treats model 'inherit' as omitting --model on pi, agy, and codex", async () => {
   await withStubEnv("PI", "stub-pi-effort", { PI_STUB_STDOUT: "ok", PI_STUB_EXIT: "0" }, async (outDir) => {
-    for (const level of ["off", "minimal", "low", "medium", "high", "xhigh", "max"]) {
+    for (const level of ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]) {
       await callAgent({
         agent: "implementer",
         backend: "pi",
@@ -779,6 +792,122 @@ await test("run_agent forwards effort across backends and treats model 'inherit'
     assert.ok(!args.includes("--model"));
     assert.equal(args[args.indexOf("--effort") + 1], "high");
   });
+
+  await withStubEnv("CODEX", "stub-codex-effort", { CODEX_STUB_STDOUT: "ok", CODEX_STUB_EXIT: "0" }, async (outDir) => {
+    await callAgent({
+      agent: "implementer",
+      backend: "codex",
+      model: "inherit",
+      effort: "ultra",
+      timeoutSeconds: 5,
+      prompt: "Task",
+    });
+    const ultraArgs = readArgs(outDir);
+    assert.ok(!ultraArgs.includes("--model"));
+    assert.equal(ultraArgs[ultraArgs.indexOf("--config") + 1], 'model_reasoning_effort="ultra"');
+    assert.equal(ultraArgs[ultraArgs.length - 1], "-");
+
+    await callAgent({
+      agent: "implementer",
+      backend: "codex",
+      model: "o3-pro",
+      effort: "high",
+      timeoutSeconds: 5,
+      prompt: "Task",
+    });
+    const explicitArgs = readArgs(outDir);
+    assert.equal(explicitArgs[explicitArgs.indexOf("--model") + 1], "o3-pro");
+    assert.equal(explicitArgs[explicitArgs.indexOf("--config") + 1], 'model_reasoning_effort="high"');
+  });
+});
+
+await test("run_agent (codex) invokes codex exec with sandbox per agent, stdin prompt, and authoritative verdict validation", async () => {
+  await withStubEnv("CODEX", "stub-codex-impl", { CODEX_STUB_STDOUT: "codex implemented", CODEX_STUB_EXIT: "0" }, async (outDir) => {
+    const res = await callAgent({ agent: "implementer", backend: "codex", timeoutSeconds: 5, prompt: "Implement codex widget" });
+    const args = readArgs(outDir);
+    const stdinText = fs.readFileSync(path.join(outDir, "stdin.txt"), "utf8");
+    assert.deepEqual(args, ["exec", "--sandbox", "workspace-write", "--ephemeral", "--color", "never", "-"]);
+    assert.ok(stdinText.includes(`Plugin root (CLAUDE_PLUGIN_ROOT): ${PLUGIN}`));
+    assert.ok(stdinText.includes(`${PLUGIN}/context/agent-baseline.md`));
+    assert.ok(stdinText.includes("Implement codex widget"));
+    assert.equal(res.details.backend, "codex");
+    assert.equal(res.details.authoritative, false);
+    assert.equal(res.details.exitCode, 0);
+    assert.equal(res.details.verdictValid, undefined);
+    assert.ok(!res.content[0].text.includes("SELF-CHECK ONLY"));
+
+    await callAgent({ agent: "cold-reader", backend: "codex", timeoutSeconds: 5, prompt: "Cold read README" });
+    assert.equal(readArgs(outDir)[readArgs(outDir).indexOf("--sandbox") + 1], "read-only");
+  });
+
+  const validOut = "Clean.\n\nGATE: pr-reviewer\nVERDICT: PASS\nHEAD: 8e6c495\nFINDINGS: 0";
+  await withStubEnv("CODEX", "stub-codex-gate", { CODEX_STUB_STDOUT: validOut, CODEX_STUB_EXIT: "0" }, async (outDir) => {
+    const passRes = await callAgent({ agent: "pr-reviewer", backend: "codex", timeoutSeconds: 5, prompt: "Review PR" });
+    const gateArgs = readArgs(outDir);
+    const stdinText = fs.readFileSync(path.join(outDir, "stdin.txt"), "utf8");
+    assert.deepEqual(gateArgs, ["exec", "--sandbox", "read-only", "--ephemeral", "--color", "never", "-"]);
+    assert.ok(stdinText.includes("# Adversarial PR Reviewer"));
+    assert.ok(stdinText.includes("Review PR"));
+    assert.equal(passRes.details.authoritative, true);
+    assert.equal(passRes.details.verdictValid, true);
+    assert.ok(!passRes.content[0].text.includes("SELF-CHECK ONLY"));
+
+    process.env.CODEX_STUB_STDOUT = "GATE: security-review\nVERDICT: PASS\nHEAD: 8e6c495\nFINDINGS: 1";
+    const failRes = await callAgent({ agent: "security-reviewer", backend: "codex", timeoutSeconds: 5, prompt: "Security audit" });
+    assert.equal(failRes.details.authoritative, true);
+    assert.equal(failRes.details.verdictValid, false);
+    assert.ok(failRes.details.verdictError.includes("PASS requires zero findings"));
+    assert.ok(failRes.content[0].text.includes("[VERDICT GUARD FAILED:"));
+
+    process.env.CODEX_STUB_STDOUT = validOut;
+    const selfRes = await callAgent({
+      agent: "pr-reviewer",
+      backend: "codex",
+      selfCheck: true,
+      timeoutSeconds: 5,
+      prompt: "Pre-flight self-check",
+    });
+    assert.equal(selfRes.details.authoritative, false);
+    assert.equal(selfRes.details.verdictValid, true);
+    assert.ok(selfRes.content[0].text.startsWith("[SELF-CHECK ONLY - NON-AUTHORITATIVE:"));
+  });
+});
+
+await test("resolveCodexBinary honors CODEX_BIN precedence, PATH lookup, and darwin bundled fallback", async () => {
+  const overrideBin = path.join(TMP, "custom-codex-bin");
+  fs.writeFileSync(overrideBin, "#!/usr/bin/env bash\ncat >/dev/null\nprintf 'from override'\n", { mode: 0o755 });
+
+  await withStubEnv(
+    "CODEX",
+    "stub-codex-override",
+    { CODEX_BIN: `  ${overrideBin}  `, CODEX_STUB_STDOUT: "from path", CODEX_STUB_EXIT: "0" },
+    async (outDir) => {
+      const res = await callAgent({ agent: "implementer", backend: "codex", timeoutSeconds: 5, prompt: "Via override" });
+      assert.equal(res.content[0].text, "from override");
+      assert.equal(fs.existsSync(path.join(outDir, "args.bin")), false);
+
+      process.env.CODEX_BIN = "   ";
+      const pathRes = await callAgent({ agent: "implementer", backend: "codex", timeoutSeconds: 5, prompt: "Via PATH" });
+      assert.equal(pathRes.content[0].text, "from path");
+      assert.equal(fs.existsSync(path.join(outDir, "args.bin")), true);
+    },
+  );
+
+  const bundledBin = path.join(TMP, "bundled-codex");
+  fs.writeFileSync(bundledBin, "#!/bin/sh\n", { mode: 0o755 });
+  const missingBundledBin = path.join(TMP, "missing-bundled-codex");
+  const nonExecBundledBin = path.join(TMP, "non-exec-bundled-codex");
+  fs.writeFileSync(nonExecBundledBin, "#!/bin/sh\n");
+  const nonExecDir = path.join(TMP, "non-exec-codex-dir");
+  fs.mkdirSync(nonExecDir, { recursive: true });
+  fs.writeFileSync(path.join(nonExecDir, "codex"), "#!/bin/sh\n");
+
+  assert.equal(resolveCodexBinary({ PATH: NO_JQ_BIN }, "darwin", bundledBin), bundledBin);
+  assert.equal(resolveCodexBinary({ PATH: nonExecDir }, "darwin", bundledBin), bundledBin);
+  assert.equal(resolveCodexBinary({ PATH: stubPath }, "darwin", bundledBin), "codex");
+  assert.equal(resolveCodexBinary({ PATH: NO_JQ_BIN }, "darwin", missingBundledBin), "codex");
+  assert.equal(resolveCodexBinary({ PATH: NO_JQ_BIN }, "darwin", nonExecBundledBin), "codex");
+  assert.equal(resolveCodexBinary({ PATH: NO_JQ_BIN }, "linux", bundledBin), "codex");
 });
 
 await test("run_agent (pi) forwards explicit --model and rejects empty review-gate output via verdict guard", async () => {
