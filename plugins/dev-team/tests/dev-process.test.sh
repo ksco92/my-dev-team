@@ -222,8 +222,8 @@ check "models-path falls back to machine tier when repo omits ## Models" \
   "$(HOME="$models_home" "$DP" models-path --repo "$repo")" "$models_home/.claude/DEV_PROCESS.md"
 check "models-path falls back to default when repo and machine omit ## Models" \
   "$(HOME="$machine_home" "$DP" models-path --repo "$repo")" "$DEFAULT"
-check "repo root DEV_PROCESS.md inherits default ## Models" \
-  "$(HOME="$empty_home" "$DP" models-path --repo "$REPO_ROOT")" "$DEFAULT"
+check "repo root DEV_PROCESS.md supplies its own ## Models" \
+  "$(HOME="$empty_home" "$DP" models-path --repo "$REPO_ROOT")" "$REPO_ROOT/DEV_PROCESS.md"
 check "models-path picks repo tier when it has unfenced ## Models" \
   "$(HOME="$models_home" "$DP" models-path --repo "$models_repo")" "$models_repo/DEV_PROCESS.md"
 check "fenced ## Models in repo is ignored and falls back to machine tier" \
@@ -636,7 +636,7 @@ check "Claude hooks.json wires 3 SessionStart entries including models --harness
   "$(jq -r '.hooks.SessionStart[0].hooks | "\(length):\(.[2].command)"' "$PLUGIN/hooks/hooks.json")" \
   "3:\"\${CLAUDE_PLUGIN_ROOT}/hooks/session-context.sh\" models --harness claude-code"
 
-# Default ## Models conformance across canonical roles and harnesses.
+# Default and repo-root ## Models conformance across canonical roles and harnesses.
 expected_models="claude-code:orchestrator=fable,,claude-code
 claude-code:trivial=haiku,,claude-code
 claude-code:low=haiku,,claude-code
@@ -667,8 +667,9 @@ while IFS= read -r spec; do
   r="${rest%%=*}"
   vals="${rest#*=}"
   IFS=, read -r exp_m exp_e exp_b <<<"$vals"
-  got="$(HOME="$empty_home" "$DP" model "$h" "$r" --repo "$bare")"
-  check "default model for $h/$r" "$got" "$(printf 'model=%s\neffort=%s\nbackend=%s' "$exp_m" "$exp_e" "$exp_b")"
+  expected="$(printf 'model=%s\neffort=%s\nbackend=%s' "$exp_m" "$exp_e" "$exp_b")"
+  check "default model for $h/$r" "$(HOME="$empty_home" "$DP" model "$h" "$r" --repo "$bare")" "$expected"
+  check "repo root model for $h/$r" "$(HOME="$empty_home" "$DP" model "$h" "$r" --repo "$REPO_ROOT")" "$expected"
 done <<<"$expected_models"
 
 # Every process file fits the hook limit, carries every Tracker, Code host, Experiment, and
