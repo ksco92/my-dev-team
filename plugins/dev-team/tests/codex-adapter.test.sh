@@ -218,6 +218,7 @@ expected_ro = {
     "oss-readiness-reviewer",
     "pr-reviewer",
     "readme-reviewer",
+    "researcher",
     "security-reviewer",
 }
 for p in sorted(agents_dir.glob("*.toml")):
