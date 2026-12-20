@@ -254,6 +254,7 @@ const {
 } = process.env;
 
 const { default: devTeamExtension, resolveCodexBinary } = await import(pathToFileURL(EXT).href);
+const { createJobManager } = await import(pathToFileURL(path.join(path.dirname(EXT), "job-manager.ts")).href);
 
 function createHarness(options, sendMessageImpl) {
   const handlers = new Map();
@@ -1913,6 +1914,94 @@ await test("session_shutdown kills all running background child process trees, s
   await new Promise((r) => setTimeout(r, 1300));
   assert.equal(fs.existsSync(marker), false, "session_shutdown must terminate grandchild process trees");
   assert.equal(messages.length, 0, "session_shutdown must suppress sendMessage wakeups");
+});
+
+await test("run_agent async: true handles synchronous spawn throws (NUL byte) and finalize rejections without leaking job slots", async () => {
+  const { tools, messages } = createHarness();
+  const runTool = tools.get("run_agent");
+  const manageTool = tools.get("manage_agents");
+
+  await withStubEnv("AGY", "stub-agy-nul", { AGY_STUB_STDOUT: "ok", AGY_STUB_EXIT: "0" }, async () => {
+    const launched = await runTool.execute(
+      "nul-1",
+      { agent: "researcher", backend: "agy", prompt: "check\0null", async: true },
+      undefined,
+      undefined,
+      { cwd: TEST_REPO },
+    );
+    const waited = await manageTool.execute("nul-w", { action: "wait", jobId: launched.details.jobId });
+    assert.equal(waited.details.status, "failed");
+    assert.equal(waited.details.authoritative, false);
+    assert.ok(waited.content[0].text.includes("failed to spawn"));
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].message.details.status, "failed");
+  });
+
+  // Confirm the failed spawn freed its concurrency slot (all 16 slots remain available).
+  await withStubEnv("PI", "stub-pi-slot-free", { PI_STUB_SLEEP_SEC: "5", PI_STUB_STDOUT: "ok" }, async () => {
+    try {
+      for (let i = 0; i < 16; i += 1) {
+        const res = await runTool.execute(`slot-${i}`, { agent: "researcher", prompt: `S${i}`, async: true }, undefined, undefined, { cwd: TEST_REPO });
+        assert.equal(res.details.status, "running");
+      }
+    } finally {
+      await manageTool.execute("slot-cancel", { action: "cancel" });
+    }
+  });
+
+  // Confirm unexpected finalize rejection transitions job to failed with wakeup instead of staying running.
+  const jmMessages = [];
+  const jm = createJobManager({ sendMessage: (message, options) => jmMessages.push({ message, options }) });
+  const bad = jm.launch({
+    agent: "researcher",
+    backend: "pi",
+    start: async () => ({}),
+    finalize: async () => {
+      throw new Error("boom in finalize");
+    },
+  });
+  const badRes = await jm.manage({ action: "wait", jobId: bad.details.jobId }, undefined);
+  assert.equal(badRes.details.status, "failed");
+  assert.equal(badRes.details.authoritative, false);
+  assert.equal(badRes.details.exitCode, 1);
+  assert.equal(badRes.details.error, "boom in finalize");
+  assert.equal(badRes.content[0].text, "boom in finalize");
+  assert.equal(jmMessages.length, 1);
+  assert.equal(jmMessages[0].message.details.status, "failed");
+});
+
+await test("manage_agents wait returns completed results when wait timeout fires during slow sendMessage settlement", async () => {
+  const slowSend = () => new Promise((resolve) => setTimeout(resolve, 300));
+  const { tools } = createHarness(undefined, slowSend);
+  const runTool = tools.get("run_agent");
+  const manageTool = tools.get("manage_agents");
+
+  await withStubEnv("PI", "stub-pi-slow-send", { PI_STUB_STDOUT: "finished fast", PI_STUB_EXIT: "0" }, async () => {
+    const single = await runTool.execute(
+      "ss-1",
+      { agent: "researcher", prompt: "Fast single", async: true },
+      undefined,
+      undefined,
+      { cwd: TEST_REPO },
+    );
+    const singleWait = await manageTool.execute("ss-w1", {
+      action: "wait",
+      jobId: single.details.jobId,
+      timeoutSeconds: 0.12,
+    });
+    assert.equal(singleWait.details.status, "completed");
+    assert.equal(singleWait.details.timedOut, undefined);
+    assert.equal(singleWait.content[0].text, "finished fast");
+
+    await runTool.execute("ss-2", { agent: "researcher", prompt: "Fast multi 1", async: true }, undefined, undefined, { cwd: TEST_REPO });
+    await runTool.execute("ss-3", { agent: "researcher", prompt: "Fast multi 2", async: true }, undefined, undefined, { cwd: TEST_REPO });
+    const multiWait = await manageTool.execute("ss-w2", { action: "wait", timeoutSeconds: 0.12 });
+    assert.equal(multiWait.details.timedOut, false);
+    assert.equal(multiWait.details.jobs.length, 2);
+    assert.ok(multiWait.details.jobs.every((j) => j.status === "completed"));
+    assert.ok(!multiWait.content[0].text.includes("still running:"));
+    assert.ok(multiWait.content[0].text.includes("finished fast"));
+  });
 });
 
 process.stdout.write(`NODE_SUMMARY:${passed}:${failed}\n`);

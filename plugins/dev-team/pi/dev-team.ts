@@ -10,6 +10,19 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
+import {
+  MANAGE_AGENTS_SCHEMA,
+  MAX_AGENT_TIMEOUT_SECONDS,
+  createJobManager,
+  parseTimeoutSeconds,
+} from "./job-manager.ts";
+import type {
+  JobManager,
+  PiMessageSender,
+  RunAgentAsyncLaunchDetails,
+  SettledJobResult,
+  ToolTextResult,
+} from "./job-manager.ts";
 
 const EXTENSION_PATH = fileURLToPath(import.meta.url);
 const DEFAULT_PLUGIN_ROOT = path.resolve(path.dirname(EXTENSION_PATH), "..");
@@ -30,9 +43,6 @@ const READ_ONLY_AGENTS: ReadonlySet<string> = new Set([...REVIEW_GATES_LIST, "co
 
 const BACKENDS = ["pi", "claude", "agy", "codex"] as const;
 type Backend = (typeof BACKENDS)[number];
-
-const MANAGE_ACTIONS = ["list", "wait", "cancel"] as const;
-type ManageAction = (typeof MANAGE_ACTIONS)[number];
 
 const CLAUDE_MODEL_ALIASES_LIST = ["haiku", "sonnet", "opus", "fable"] as const;
 const CLAUDE_MODEL_ALIASES: ReadonlySet<string> = new Set(CLAUDE_MODEL_ALIASES_LIST);
@@ -55,11 +65,7 @@ const PI_TOOL_MAP: Readonly<Record<string, readonly string[]>> = {
 const HOOK_TIMEOUT_MS = 10_000;
 const MERGE_GATE_TIMEOUT_MS = 60_000;
 const DEFAULT_AGENT_TIMEOUT_SECONDS = 600;
-const MAX_AGENT_TIMEOUT_SECONDS = 3_600;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
-const MAX_CONCURRENT_JOBS = 16;
-const MAX_STORED_JOBS = 64;
-const CANCEL_SETTLE_TIMEOUT_SECONDS = 3;
 
 const SELF_CHECK_BANNER =
   "[SELF-CHECK ONLY - NON-AUTHORITATIVE: Do NOT record in gate-ledger; re-run without selfCheck using a configured gate model/effort (or claude/agy/codex backend) for authoritative merge-gate verdicts.]";
@@ -113,27 +119,6 @@ const RUN_AGENT_SCHEMA = {
   },
 } as const;
 
-const MANAGE_AGENTS_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: ["action"],
-  properties: {
-    action: {
-      type: "string",
-      enum: [...MANAGE_ACTIONS],
-      description: 'Operation on background run_agent jobs: "list", "wait", or "cancel".',
-    },
-    jobId: {
-      type: "string",
-      description: "Optional job ID; when omitted, applies to all tracked (list) or all running (wait, cancel) jobs.",
-    },
-    timeoutSeconds: {
-      type: "number",
-      description: `Optional wait timeout in seconds (> 0 and <= ${MAX_AGENT_TIMEOUT_SECONDS}); does not cancel running jobs on timeout.`,
-    },
-  },
-} as const;
-
 interface ExtensionOptions {
   pluginRoot?: string;
 }
@@ -179,18 +164,6 @@ interface ValidatedRunAgentParams {
   timeoutSeconds: number;
 }
 
-interface ManageAgentsParams {
-  action?: unknown;
-  jobId?: unknown;
-  timeoutSeconds?: unknown;
-}
-
-interface ValidatedManageAgentsParams {
-  action: ManageAction;
-  jobId?: string;
-  timeoutSeconds?: number;
-}
-
 interface ResolvedRoleModel {
   model: string;
   effort: string;
@@ -204,60 +177,6 @@ interface RunAgentDetails {
   exitCode: number;
   verdictValid?: boolean;
   verdictError?: string;
-}
-
-type JobStatus = "running" | "completed" | "failed" | "timed_out" | "aborted";
-
-interface RunAgentAsyncLaunchDetails {
-  jobId: string;
-  status: "running";
-  agent: CanonicalAgent;
-  backend: Backend;
-  authoritative: false;
-}
-
-interface JobTerminalDetails {
-  jobId: string;
-  status: Exclude<JobStatus, "running">;
-  agent: CanonicalAgent;
-  backend: Backend;
-  authoritative: boolean;
-  exitCode: number | null;
-  verdictValid?: boolean;
-  verdictError?: string;
-  error?: string;
-}
-
-interface JobSummary {
-  jobId: string;
-  agent: CanonicalAgent;
-  backend: Backend;
-  status: JobStatus;
-  startedAt: string;
-  finishedAt?: string;
-  authoritative: boolean;
-  exitCode?: number | null;
-  verdictValid?: boolean;
-}
-
-interface JobRecord {
-  id: string;
-  agent: CanonicalAgent;
-  backend: Backend;
-  status: JobStatus;
-  startedAt: string;
-  finishedAt?: string;
-  abortController: AbortController;
-  suppressedWakeup: boolean;
-  output?: string;
-  error?: string;
-  details?: JobTerminalDetails;
-  completion: Promise<void>;
-}
-
-interface ToolTextResult<TDetails = Record<string, unknown>> {
-  content: [{ type: "text"; text: string }];
-  details: TDetails;
 }
 
 interface VerdictResult {
@@ -327,12 +246,20 @@ function runCommand(command: string, args: string[], options: RunCommandOptions)
   }
 
   return new Promise((resolve) => {
-    const child = spawn(command, args, {
-      cwd: options.cwd,
-      env: options.env,
-      detached: process.platform !== "win32",
-      stdio: [options.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
-    });
+    let child: ChildProcess;
+    try {
+      child = spawn(command, args, {
+        cwd: options.cwd,
+        env: options.env,
+        detached: process.platform !== "win32",
+        stdio: [options.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
+      });
+    } catch (err) {
+      const errorCode = (err as NodeJS.ErrnoException).code ?? "SPAWN_ERROR";
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      resolve({ exitCode: null, stdout: "", stderr: "", timedOut: false, aborted: false, errorCode, errorMessage });
+      return;
+    }
     const readStdout = collectStream(child.stdout);
     const readStderr = collectStream(child.stderr);
     let timedOut = false;
@@ -525,45 +452,8 @@ function validateRunAgentParams(rawParams: unknown, defaultCwd: string): Validat
   }
   const isAsync = params.async ?? false;
 
-  const timeoutSeconds = params.timeoutSeconds ?? DEFAULT_AGENT_TIMEOUT_SECONDS;
-  if (typeof timeoutSeconds !== "number" || !Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0 || timeoutSeconds > MAX_AGENT_TIMEOUT_SECONDS) {
-    throw new Error(`run_agent: timeoutSeconds must be a finite number > 0 and <= ${MAX_AGENT_TIMEOUT_SECONDS}.`);
-  }
-
+  const timeoutSeconds = parseTimeoutSeconds("run_agent", params.timeoutSeconds ?? DEFAULT_AGENT_TIMEOUT_SECONDS);
   return { agent, backend, prompt: params.prompt.trim(), workDir, model, effort, selfCheck, async: isAsync, timeoutSeconds };
-}
-
-function validateManageAgentsParams(rawParams: unknown): ValidatedManageAgentsParams {
-  const params = (rawParams ?? {}) as ManageAgentsParams;
-  if (typeof params.action !== "string" || !(MANAGE_ACTIONS as readonly string[]).includes(params.action)) {
-    throw new Error(
-      `manage_agents: unknown action "${String(params.action ?? "")}". Expected one of: ${MANAGE_ACTIONS.join(", ")}.`,
-    );
-  }
-  const action = params.action as ManageAction;
-
-  let jobId: string | undefined;
-  if (params.jobId !== undefined) {
-    if (typeof params.jobId !== "string" || !params.jobId.trim()) {
-      throw new Error("manage_agents: jobId must be a non-empty string when provided.");
-    }
-    jobId = params.jobId.trim();
-  }
-
-  let timeoutSeconds: number | undefined;
-  if (params.timeoutSeconds !== undefined) {
-    if (
-      typeof params.timeoutSeconds !== "number" ||
-      !Number.isFinite(params.timeoutSeconds) ||
-      params.timeoutSeconds <= 0 ||
-      params.timeoutSeconds > MAX_AGENT_TIMEOUT_SECONDS
-    ) {
-      throw new Error(`manage_agents: timeoutSeconds must be a finite number > 0 and <= ${MAX_AGENT_TIMEOUT_SECONDS}.`);
-    }
-    timeoutSeconds = params.timeoutSeconds;
-  }
-
-  return { action, jobId, timeoutSeconds };
 }
 
 function assembleAgentPrompt(pluginRoot: string, agentDef: AgentDefinition, prompt: string): string {
@@ -976,368 +866,49 @@ function formatCommandError(params: ValidatedRunAgentParams, binary: string, res
   return undefined;
 }
 
-function summarizeJob(job: JobRecord): JobSummary {
-  return {
-    jobId: job.id,
-    agent: job.agent,
-    backend: job.backend,
-    status: job.status,
-    startedAt: job.startedAt,
-    ...(job.finishedAt ? { finishedAt: job.finishedAt } : {}),
-    authoritative: job.details?.authoritative ?? false,
-    ...(job.details ? { exitCode: job.details.exitCode } : {}),
-    ...(job.details?.verdictValid !== undefined ? { verdictValid: job.details.verdictValid } : {}),
-  };
+async function finalizeRunAgentResult(
+  pluginRoot: string,
+  params: ValidatedRunAgentParams,
+  binary: string,
+  childEnv: NodeJS.ProcessEnv,
+  res: CommandResult,
+  authoritative: boolean,
+): Promise<ToolTextResult<RunAgentDetails>> {
+  const verdict =
+    REVIEW_GATES.has(params.agent) && (res.exitCode ?? 1) === 0
+      ? await validateGateVerdict(params.agent, res.stdout, pluginRoot, params.workDir, childEnv)
+      : undefined;
+  return formatRunAgentResult(params, binary, res, authoritative, verdict);
 }
 
-function formatSingleJobResult(job: JobRecord): ToolTextResult<JobTerminalDetails | Record<string, unknown>> {
-  if (job.details) {
+async function finalizeAsyncCommand(
+  pluginRoot: string,
+  params: ValidatedRunAgentParams,
+  binary: string,
+  childEnv: NodeJS.ProcessEnv,
+  res: CommandResult,
+  authoritative: boolean,
+): Promise<SettledJobResult> {
+  const errMsg = formatCommandError(params, binary, res);
+  if (errMsg) {
+    const status = res.aborted ? "aborted" : res.timedOut ? "timed_out" : "failed";
     return {
-      content: [{ type: "text", text: job.output ?? job.error ?? `Job ${job.id} (${job.agent}/${job.backend}) ${job.status}.` }],
-      details: job.details,
-    };
-  }
-  return {
-    content: [{ type: "text", text: `Job ${job.id} (${job.agent}/${job.backend}) is running (started ${job.startedAt}).` }],
-    details: {
-      jobId: job.id,
-      status: job.status,
-      agent: job.agent,
-      backend: job.backend,
-      authoritative: false,
-      startedAt: job.startedAt,
-    },
-  };
-}
-
-async function awaitCompletion(
-  completions: readonly Promise<void>[],
-  timeoutSeconds: number | undefined,
-  signal: AbortSignal | undefined,
-): Promise<"done" | "timed_out" | "aborted"> {
-  if (signal?.aborted) return "aborted";
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onAbort: (() => void) | undefined;
-  try {
-    return await new Promise<"done" | "timed_out" | "aborted">((resolve) => {
-      let settled = false;
-      const done = (outcome: "done" | "timed_out" | "aborted"): void => {
-        if (settled) return;
-        settled = true;
-        resolve(outcome);
-      };
-      Promise.all(completions).then(
-        () => done("done"),
-        () => done("done"),
-      );
-      if (timeoutSeconds !== undefined) {
-        timer = setTimeout(() => done("timed_out"), Math.round(timeoutSeconds * 1000));
-        timer.unref?.();
-      }
-      if (signal) {
-        onAbort = () => done("aborted");
-        signal.addEventListener("abort", onAbort, { once: true });
-      }
-    });
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
-  }
-}
-
-interface PiMessageSender {
-  sendMessage?: (
-    message: { customType: string; content: string; display?: boolean; details?: unknown },
-    options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" },
-  ) => unknown;
-}
-
-function createJobManager(pi: PiMessageSender, pluginRoot: string) {
-  const jobs = new Map<string, JobRecord>();
-  let nextJobId = 1;
-  let shuttingDown = false;
-
-  const assertCapacity = (): void => {
-    if (shuttingDown) throw new Error("run_agent: session is shutting down.");
-    let running = 0;
-    for (const job of jobs.values()) {
-      if (job.status === "running") running += 1;
-    }
-    if (running >= MAX_CONCURRENT_JOBS) {
-      throw new Error(
-        `run_agent: maximum concurrent background jobs (${MAX_CONCURRENT_JOBS}) reached. Use manage_agents to wait for or cancel running jobs.`,
-      );
-    }
-  };
-
-  const launch = (
-    params: ValidatedRunAgentParams,
-    binary: string,
-    args: string[],
-    stdin: string | undefined,
-    childEnv: NodeJS.ProcessEnv,
-    authoritative: boolean,
-  ): ToolTextResult<RunAgentAsyncLaunchDetails> => {
-    assertCapacity();
-    for (const [id, existing] of jobs) {
-      if (jobs.size < MAX_STORED_JOBS) break;
-      if (existing.status !== "running") jobs.delete(id);
-    }
-
-    const jobId = `job-${nextJobId++}`;
-    const abortController = new AbortController();
-    const cmdPromise = runCommand(binary, args, {
-      cwd: params.workDir,
-      env: childEnv,
-      stdin,
-      timeoutMs: Math.round(params.timeoutSeconds * 1000),
-      signal: abortController.signal,
-    });
-
-    const record: JobRecord = {
-      id: jobId,
-      agent: params.agent,
-      backend: params.backend,
-      status: "running",
-      startedAt: new Date().toISOString(),
-      abortController,
-      suppressedWakeup: false,
-      completion: Promise.resolve(),
-    };
-
-    record.completion = cmdPromise
-      .then(async (res) => {
-        let status: Exclude<JobStatus, "running">;
-        let text: string;
-        let details: JobTerminalDetails;
-
-        const errMsg = formatCommandError(params, binary, res);
-        if (errMsg) {
-          status = res.aborted ? "aborted" : res.timedOut ? "timed_out" : "failed";
-          text = errMsg;
-          details = {
-            jobId,
-            status,
-            agent: params.agent,
-            backend: params.backend,
-            authoritative: false,
-            exitCode: res.exitCode ?? null,
-            error: errMsg,
-          };
-          record.error = errMsg;
-        } else {
-          const verdict =
-            REVIEW_GATES.has(params.agent) && (res.exitCode ?? 1) === 0
-              ? await validateGateVerdict(params.agent, res.stdout, pluginRoot, params.workDir, childEnv)
-              : undefined;
-          const formatted = formatRunAgentResult(params, binary, res, authoritative, verdict);
-          status = formatted.details.exitCode === 0 ? "completed" : "failed";
-          text = formatted.content[0].text;
-          details = { jobId, status, ...formatted.details };
-          record.output = text;
-          if (status === "failed") record.error = text;
-        }
-
-        record.status = status;
-        record.finishedAt = new Date().toISOString();
-        record.details = details;
-
-        if (!record.suppressedWakeup && !shuttingDown) {
-          try {
-            await Promise.resolve(
-              pi.sendMessage?.(
-                {
-                  customType: "dev-team-agent-result",
-                  content: `[job ${jobId} (${params.agent}/${params.backend}) ${status}]\n\n${text}`,
-                  display: true,
-                  details,
-                },
-                { triggerTurn: true, deliverAs: "followUp" },
-              ),
-            );
-          } catch {}
-        }
-      })
-      .catch(() => {});
-
-    jobs.set(jobId, record);
-    return {
-      content: [
-        {
-          type: "text",
-          text: `Started background job ${jobId} (${params.agent}/${params.backend}). Use manage_agents to list, wait, or cancel.`,
-        },
-      ],
+      status,
+      text: errMsg,
       details: {
-        jobId,
-        status: "running",
+        status,
         agent: params.agent,
         backend: params.backend,
         authoritative: false,
+        exitCode: res.exitCode ?? null,
+        error: errMsg,
       },
     };
-  };
-
-  const handleList = (target: JobRecord | undefined): ToolTextResult => {
-    if (target) return formatSingleJobResult(target);
-    const summaries = [...jobs.values()].map(summarizeJob);
-    if (summaries.length === 0) {
-      return { content: [{ type: "text", text: "No tracked jobs." }], details: { jobs: [] } };
-    }
-    const lines = summaries.map(
-      (j) =>
-        `${j.jobId}: ${j.agent}/${j.backend} [${j.status}]${j.exitCode !== undefined && j.exitCode !== null ? ` (exit ${j.exitCode})` : ""}`,
-    );
-    return { content: [{ type: "text", text: lines.join("\n") }], details: { jobs: summaries } };
-  };
-
-  const handleWait = async (
-    target: JobRecord | undefined,
-    timeoutSeconds: number | undefined,
-    signal: AbortSignal | undefined,
-  ): Promise<ToolTextResult> => {
-    if (target) {
-      if (target.status === "running") {
-        const outcome = await awaitCompletion([target.completion], timeoutSeconds, signal);
-        if (outcome === "aborted") {
-          throw new Error(`manage_agents: wait aborted; background job ${target.id} continues running.`);
-        }
-        if (outcome === "timed_out") {
-          return {
-            content: [
-              {
-                type: "text",
-                text: `Wait timed out after ${timeoutSeconds}s; job ${target.id} (${target.agent}/${target.backend}) is still running.`,
-              },
-            ],
-            details: {
-              jobId: target.id,
-              status: target.status,
-              agent: target.agent,
-              backend: target.backend,
-              authoritative: false,
-              timedOut: true,
-            },
-          };
-        }
-      }
-      return formatSingleJobResult(target);
-    }
-
-    const running = [...jobs.values()].filter((j) => j.status === "running");
-    if (running.length === 0) {
-      return { content: [{ type: "text", text: "No running jobs." }], details: { jobs: [], timedOut: false } };
-    }
-    const outcome = await awaitCompletion(
-      running.map((j) => j.completion),
-      timeoutSeconds,
-      signal,
-    );
-    if (outcome === "aborted") {
-      throw new Error("manage_agents: wait aborted; background job(s) continue running.");
-    }
-    if (outcome === "timed_out") {
-      const stillRunning = running.filter((j) => j.status === "running").map((j) => j.id);
-      return {
-        content: [
-          {
-            type: "text",
-            text: `Wait timed out after ${timeoutSeconds}s; still running: ${stillRunning.join(", ")}.`,
-          },
-        ],
-        details: { jobs: running.map(summarizeJob), timedOut: true },
-      };
-    }
-    const text = running
-      .map((j) => `[job ${j.id} (${j.agent}/${j.backend}) ${j.status}]\n\n${j.output ?? j.error ?? ""}`.trimEnd())
-      .join("\n\n---\n\n");
-    return { content: [{ type: "text", text }], details: { jobs: running.map(summarizeJob), timedOut: false } };
-  };
-
-  const handleCancel = async (
-    target: JobRecord | undefined,
-    signal: AbortSignal | undefined,
-  ): Promise<ToolTextResult> => {
-    if (target) {
-      const prefix = target.status === "running" ? "Cancelled" : "Job";
-      if (target.status === "running") {
-        target.suppressedWakeup = true;
-        target.abortController.abort();
-        await awaitCompletion([target.completion], CANCEL_SETTLE_TIMEOUT_SECONDS, signal);
-      }
-      const suffix = prefix === "Cancelled" ? `: ${target.status}.` : ` already ${target.status}.`;
-      return {
-        content: [{ type: "text", text: `${prefix} ${prefix === "Cancelled" ? "job " : ""}${target.id} (${target.agent}/${target.backend})${suffix}` }],
-        details: target.details ?? {
-          jobId: target.id,
-          status: target.status,
-          agent: target.agent,
-          backend: target.backend,
-          authoritative: false,
-        },
-      };
-    }
-
-    const running = [...jobs.values()].filter((j) => j.status === "running");
-    if (running.length === 0) {
-      return { content: [{ type: "text", text: "No running jobs to cancel." }], details: { cancelled: [], jobs: [] } };
-    }
-    for (const job of running) {
-      job.suppressedWakeup = true;
-      job.abortController.abort();
-    }
-    await awaitCompletion(
-      running.map((j) => j.completion),
-      CANCEL_SETTLE_TIMEOUT_SECONDS,
-      signal,
-    );
-    return {
-      content: [
-        {
-          type: "text",
-          text: `Cancelled ${running.length} job(s): ${running.map((j) => `${j.id} (${j.status})`).join(", ")}.`,
-        },
-      ],
-      details: { cancelled: running.map((j) => j.id), jobs: running.map(summarizeJob) },
-    };
-  };
-
-  const manage = async (rawParams: unknown, signal: AbortSignal | undefined): Promise<ToolTextResult> => {
-    const { action, jobId, timeoutSeconds } = validateManageAgentsParams(rawParams);
-    let target: JobRecord | undefined;
-    if (jobId !== undefined) {
-      target = jobs.get(jobId);
-      if (!target) {
-        throw new Error(
-          `manage_agents: unknown jobId "${jobId}". Call manage_agents with action "list" to inspect tracked jobs.`,
-        );
-      }
-    }
-    if (action === "list") return handleList(target);
-    if (action === "wait") return handleWait(target, timeoutSeconds, signal);
-    return handleCancel(target, signal);
-  };
-
-  const shutdown = async (): Promise<void> => {
-    shuttingDown = true;
-    const running = [...jobs.values()].filter((j) => j.status === "running");
-    for (const job of running) {
-      job.suppressedWakeup = true;
-      job.abortController.abort();
-    }
-    if (running.length > 0) {
-      await awaitCompletion(
-        running.map((j) => j.completion),
-        CANCEL_SETTLE_TIMEOUT_SECONDS,
-        undefined,
-      );
-    }
-  };
-
-  return { assertCapacity, launch, manage, shutdown };
+  }
+  const formatted = await finalizeRunAgentResult(pluginRoot, params, binary, childEnv, res, authoritative);
+  const status = formatted.details.exitCode === 0 ? "completed" : "failed";
+  return { status, text: formatted.content[0].text, details: { status, ...formatted.details } };
 }
-
-type JobManager = ReturnType<typeof createJobManager>;
 
 async function executeRunAgent(
   pluginRoot: string,
@@ -1355,42 +926,40 @@ async function executeRunAgent(
   const assembledPrompt = assembleAgentPrompt(pluginRoot, agentDef, params.prompt);
   const childEnv: NodeJS.ProcessEnv = { ...process.env, CLAUDE_PLUGIN_ROOT: pluginRoot };
   const { binary, args, stdin } = buildBackendInvocation(params, agentDef, assembledPrompt, childEnv);
+  const startCommand = (runSignal: AbortSignal | undefined) =>
+    runCommand(binary, args, {
+      cwd: params.workDir,
+      env: childEnv,
+      stdin,
+      timeoutMs: Math.round(params.timeoutSeconds * 1000),
+      signal: runSignal,
+    });
 
   if (params.async) {
     jobManager.assertCapacity();
-    if (signal?.aborted) {
-      throw new Error(`run_agent: aborted "${params.agent}" on backend "${params.backend}".`);
-    }
     const authoritative = await resolveGateAuthoritative(pluginRoot, defaultCwd, params, signal);
     if (signal?.aborted) {
       throw new Error(`run_agent: aborted "${params.agent}" on backend "${params.backend}".`);
     }
-    return jobManager.launch(params, binary, args, stdin, childEnv, authoritative);
+    return jobManager.launch({
+      agent: params.agent,
+      backend: params.backend,
+      start: startCommand,
+      finalize: (res) => finalizeAsyncCommand(pluginRoot, params, binary, childEnv, res, authoritative),
+    });
   }
 
   const authoritative = await resolveGateAuthoritative(pluginRoot, defaultCwd, params, signal);
-  const res = await runCommand(binary, args, {
-    cwd: params.workDir,
-    env: childEnv,
-    stdin,
-    timeoutMs: Math.round(params.timeoutSeconds * 1000),
-    signal,
-  });
-
+  const res = await startCommand(signal);
   const errMsg = formatCommandError(params, binary, res);
   if (errMsg) throw new Error(errMsg);
-
-  const verdict =
-    REVIEW_GATES.has(params.agent) && (res.exitCode ?? 1) === 0
-      ? await validateGateVerdict(params.agent, res.stdout, pluginRoot, params.workDir, childEnv)
-      : undefined;
-  return formatRunAgentResult(params, binary, res, authoritative, verdict);
+  return finalizeRunAgentResult(pluginRoot, params, binary, childEnv, res, authoritative);
 }
 
 export default function devTeamExtension(pi: ExtensionAPI, options?: ExtensionOptions): void {
   const pluginRoot = options?.pluginRoot ?? DEFAULT_PLUGIN_ROOT;
   const contextCache = new Map<string, string>();
-  const jobManager = createJobManager(pi as unknown as PiMessageSender, pluginRoot);
+  const jobManager = createJobManager(pi as unknown as PiMessageSender);
 
   pi.on("before_agent_start", async (event, ctx) => {
     const notifyWarn = (message: string): void => {

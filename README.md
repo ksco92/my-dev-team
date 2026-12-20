@@ -109,8 +109,8 @@ Other entry points are `/pm` (product brief), `/audit` (repository audit), and `
 distribution).
 
 In Pi, invoke the TPM skill with `/skill:tpm` or delegate a canonical agent through the registered
-`run_agent` tool (pass `async: true` for non-blocking background execution and `manage_agents` to
-`list`, `wait`, or `cancel` jobs):
+`run_agent` tool (pass `async: true` for non-blocking background execution, and use `manage_agents`
+to `list`, `wait`, or `cancel` jobs):
 
 ```
 /skill:tpm Add CSV export to the report command
