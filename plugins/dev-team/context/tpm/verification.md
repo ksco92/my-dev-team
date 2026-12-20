@@ -4,9 +4,9 @@ Evidence rules for slices whose deliverable is a live claim: deploys and data lo
 installs, interruption handling, CI floors and legs, broad UI-suite failures, tool flags a skill
 relies on, a value claimed to leave a tool's or a job's behaviour unchanged, a shipped skill's dry
 run, live runs and their recorded inputs, live evidence carried in a PR body or a walk-through,
-live-proof claims after a policy change, response-schema tests, test counts and mutations,
-equivalence proofs for a dependency swap, and the diagnosis of a vague authorization denial. Read
-before writing the issue for such a slice and again before its gates.
+live-proof claims after a policy change, response-schema tests, test counts, equivalence proofs for
+a dependency swap, and the diagnosis of a vague authorization denial. Read before writing the issue
+for such a slice and again before its gates.
 
 - A tool's preview/verify/dry-run flag is not assumed to produce the real run's side effects; verify
   against the tool's code path, and give a skill's central promised artifact a deterministic check
@@ -47,9 +47,6 @@ before writing the issue for such a slice and again before its gates.
 - When the test command runs more than one invocation, a reviewer reports each suite's count copied
   from its own summary line; a single total invites arithmetic made to fit the change's stated
   number.
-- A mutation is applied with an edit that fails when its pattern is absent and confirmed with
-  `git diff` before a green run is trusted; BSD `sed '0,/re/'` leaves the file unchanged without an
-  error.
 - A test that compares a real response with its documented schema compares keys at every nested
   level, with data that makes each nested object non-null and each list non-empty, and checks each
   documented alternative against the caller that should receive it; top-level keys, a null, an empty
@@ -93,9 +90,6 @@ before writing the issue for such a slice and again before its gates.
 - An observation whose before and after values are equal cannot support a claim that a step does not
   restore or change that value; state the observation with its before value, or cite a source that
   settles it.
-- A mutant's count of failed tests is taken only from a run that ends with no collection or fixture
-  error and no deselected test; a `-k` filter that skips the slow tests reports fewer failures than
-  the full suite a reviewer runs.
 - Before calling a launcher argument's value neutral, check every process that receives it (the
   workers' or executors' launch arguments as well as the driver's); a driver can accept a value that
   a worker's bootstrap rejects.

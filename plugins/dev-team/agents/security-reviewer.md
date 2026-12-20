@@ -71,3 +71,9 @@ bullet when you have one.
   form and an emit of another passes the check and fails downstream.
 - When a defect's fix is a replacement (parameterize, change the default, remove), word it as that
   replacement, not as an added control, and never word an added control as a replacement.
+- For a dependency pin, compare the manifest inside the downloaded tarball with the registry
+  metadata and with the source manifest at the attested commit, compare the lockfile's
+  `hasInstallScript` with whether the tarball carries an install script or a `binding.gyp` in its
+  root, hash the tarball against the lockfile's integrity, and check that the provenance
+  attestation's subject digest equals the tarball's hash before reading its commit; registry
+  metadata alone can omit an install script the tarball carries.

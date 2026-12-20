@@ -1,7 +1,7 @@
 # tpm mutation-probe rules
 
 Binding rules for the mutants a gate runs and the fixtures that must kill them. Read with
-`review-probes.md` before the first gate of a run.
+`review-probes.md` before the first gate of a PR that changes code or tests.
 
 - A symmetric check written as two one-directional clauses (`A.startsWith(B) || B.startsWith(A)`)
   needs accept fixtures in both input orders; a one-sided mutant false-positives in one order only.
@@ -37,3 +37,9 @@ Binding rules for the mutants a gate runs and the fixtures that must kill them. 
 - When a PR deletes tests, the correctness gate runs targeted mutants on the code those tests
   exercised (each render branch, each validate call) and does not rely on a sweep that disables
   `throw` sites; a sweep cannot see a non-throwing path that lost its only test.
+- A mutation is applied with an edit that fails when its pattern is absent and confirmed with
+  `git diff` before a green run is trusted; BSD `sed '0,/re/'` leaves the file unchanged without an
+  error.
+- A mutant's count of failed tests is taken only from a run that ends with no collection or fixture
+  error and no deselected test; a `-k` filter that skips the slow tests reports fewer failures than
+  the full suite a reviewer runs.

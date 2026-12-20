@@ -161,7 +161,7 @@ slice involves a deploy or data load, a post-publish install, interruption handl
 new CI leg, a broadly failing UI suite, a tool flag a skill relies on, a value claimed to leave a
 tool's or a job's behaviour unchanged, a shipped skill's dry run, a live run or its recorded input,
 live evidence in a PR body or a walk-through, a live-proof claim after a policy change, a
-response-schema test, or a test count or mutation, also read
+response-schema test, or a test count, also read
 `${CLAUDE_PLUGIN_ROOT}/context/tpm/verification.md`; when it involves a benchmark or published
 number, a performance or complexity fix, a timeout or capacity sizing, a profile, a port or parity
 target, a new binding or FFI layer, or an output-comparison harness, also read
@@ -239,9 +239,9 @@ is cheapest to prevent.
 
 ## Phase 5 — Gates, fix loop, merge
 
-Read `${CLAUDE_PLUGIN_ROOT}/context/tpm/gates.md`, `${CLAUDE_PLUGIN_ROOT}/context/tpm/findings.md`,
-`${CLAUDE_PLUGIN_ROOT}/context/tpm/review-probes.md` and
-`${CLAUDE_PLUGIN_ROOT}/context/tpm/mutation-probes.md` before the first gate of a run, also
+Read `${CLAUDE_PLUGIN_ROOT}/context/tpm/gates.md`, `${CLAUDE_PLUGIN_ROOT}/context/tpm/findings.md`
+and `${CLAUDE_PLUGIN_ROOT}/context/tpm/review-probes.md` before the first gate of a run, also
+`${CLAUDE_PLUGIN_ROOT}/context/tpm/mutation-probes.md` when a PR changes code or tests,
 `${CLAUDE_PLUGIN_ROOT}/context/tpm/server-probes.md` when a PR starts a server, a child process or a
 JVM, and `${CLAUDE_PLUGIN_ROOT}/context/tpm/doc-edits.md` when a PR changes a README, a rules or
 policy file, a skill file or doc comments; re-read `${CLAUDE_PLUGIN_ROOT}/context/tpm/briefing.md`,

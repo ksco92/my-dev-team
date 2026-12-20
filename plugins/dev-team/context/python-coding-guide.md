@@ -269,3 +269,10 @@ section above and leaves this list.
 - Keep consecutive same-section `import` statements dense inside function bodies and
   `if TYPE_CHECKING:` blocks when writing a custom blank-line formatter, because
   `isort --check-only` rejects blank lines between adjacent imports.
+- After every fix round on a Python test file, run a duplicate-definition scan
+  (`grep -E '^def test_' | sort | uniq -d`) and compare the collected count with the definition
+  count; a re-appended block silently shadows the fixed copy and revives the defective one while the
+  suite stays green.
+- An executable Python script outside an installed package that imports a sibling helper module must
+  add its resolved script directory to `sys.path` before that import (or run as an installed entry
+  point), because `PYTHONSAFEPATH=1` omits the script directory from `sys.path`.
