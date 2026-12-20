@@ -1,18 +1,18 @@
-# Beyond-source signals — pattern catalog (Phase 4)
+# Beyond-source signals: pattern catalog (Phase 4)
 
 Companion reference for the `oss-reviewer` skill. Loaded on demand during Phase 4. Signals from git
 history, manifests, repo shape, and project metadata. Self-mutation additions land HERE: grep for
 the highest existing `### 5.N` and use N+1.
 
 Signals from outside source code: git history, committed agent transcripts, dependency manifests,
-repo shape, and project metadata. Orthogonal to §4's grep-the-tree heuristics — these catch
+repo shape, and project metadata. Orthogonal to §4's grep-the-tree heuristics: these catch
 AI-session fingerprints that source-level checks miss.
 
 ### 5.1 Hallucinated / unresolvable dependencies in manifest (BLOCKER)
 
 For each dependency declared in `requirements.txt` / `pyproject.toml` / `package.json` /
 `Cargo.toml`, verify it resolves on the relevant registry. AI-recommended packages have a documented
-~19.7% hallucination rate (USENIX Security 2025); 43% of hallucinations repeat across model runs —
+~19.7% hallucination rate (USENIX Security 2025); 43% of hallucinations repeat across model runs:
 the exact names attackers slopsquat.
 
 Related: §4.8 covers the same issue at the README install command surface; §5.1 covers the manifest
@@ -28,7 +28,7 @@ Detection:
 Exclude: private / internal-org packages with custom index URLs declared in the manifest; deps
 resolved to a git / path source.
 
-Severity: BLOCKER — the project doesn't install + supply-chain attack vector. Also flag deps that
+Severity: BLOCKER. The project doesn't install + supply-chain attack vector. Also flag deps that
 resolve but have <10 total downloads or age <30 days (potential typosquats deserving manual review,
 HIGH).
 
@@ -49,7 +49,7 @@ Raw chat / agent session logs accidentally committed:
 ```
 
 These files contain literal prompts, intermediate AI responses, context dumps, and sometimes secrets
-that leaked into the session. SpecStory's own docs recommend committing the history dir — most
+that leaked into the session. SpecStory's own docs recommend committing the history dir: most
 authors don't realize this is a disclosure leak.
 
 Exclude: `AGENTS.md` and `CLAUDE.md` at the repo root with curated content (project-conventions
@@ -194,8 +194,8 @@ Added by: research synthesis.
 
 ### 5.8 Docs-template scaffold with no content (CRITICAL)
 
-A `docs/` directory containing the full template scaffold — `getting-started.md`, `architecture.md`,
-`api.md`, `contributing.md`, `faq.md`, `tutorial.md` — but each file is <30 lines and/or contains
+A `docs/` directory containing the full template scaffold (`getting-started.md`, `architecture.md`,
+`api.md`, `contributing.md`, `faq.md`, `tutorial.md`) but each file is <30 lines and/or contains
 placeholder text ("Coming soon", "This section will cover", "TODO", "Lorem ipsum").
 
 ```bash
@@ -210,7 +210,7 @@ done
 Exclude: Sphinx / MkDocs auto-generated stubs pointing at `.. automodule::` directives; in-progress
 docs explicitly marked WIP in `docs/README.md`.
 
-Severity: CRITICAL. A docs scaffold with no content is worse than no docs — it implies completeness
+Severity: CRITICAL. A docs scaffold with no content is worse than no docs: it implies completeness
 that doesn't exist.
 
 Added by: research synthesis.
@@ -278,9 +278,9 @@ Added by: research synthesis.
 
 ### 5.12 Directory-bloat scaffolding (HIGH)
 
-Repo top-level contains ≥6 "category" directories — `src/`, `lib/`, `app/`, `core/`, `utils/`,
+Repo top-level contains ≥6 "category" directories (`src/`, `lib/`, `app/`, `core/`, `utils/`,
 `helpers/`, `services/`, `models/`, `controllers/`, `handlers/`, `middleware/`, `adapters/`,
-`interfaces/`, `domain/`, `infra/` — AND ≥3 of them contain ≤3 files each.
+`interfaces/`, `domain/`, `infra/`) AND ≥3 of them contain ≤3 files each.
 
 Exclude: monorepos with documented architectural layering; repos whose `ARCHITECTURE.md` justifies
 the split.
@@ -293,7 +293,7 @@ Added by: research synthesis.
 ### 5.13 Public repo without branch protection on `main` (BLOCKER for public repos)
 
 Policy: any repository set to **public** MUST have branch protection on `main` that blocks direct
-pushes — changes land only through merged pull requests. This gate is enforced here, not left to
+pushes: changes land only through merged pull requests. This gate is enforced here, not left to
 human discipline.
 
 Check visibility and trunk protection with the process file's Protection check operation. Its "Not
@@ -307,13 +307,13 @@ Evaluate:
   project relies on. GitHub host: the classic protection endpoint returning 404 with no ruleset of
   type `pull_request` covering `main` is the unprotected case, and a `pull_request` ruleset or
   classic protection with `required_pull_request_reviews` set satisfies the requirement.
-- **private** — record as **INFO** with the note "set branch protection on `main` before going
+- **private**: record as **INFO** with the note "set branch protection on `main` before going
   public." It is a pre-public requirement, not yet a blocker.
 
 If the Protection check command fails (unauthenticated, API error), report INFO ("could not verify
 branch protection; confirm manually") rather than passing silently.
 
-Exclude: nothing for public repos — this is a hard gate.
+Exclude: nothing for public repos. This is a hard gate.
 
 Severity: BLOCKER (public repo, no PR-only protection on `main`); INFO (private repo, as a
 pre-public reminder, or when verification is not possible).
@@ -323,7 +323,7 @@ Per maintainer policy: public repos must have branch protection on `main`.
 ### 5.14 Same-target version bump across concurrently open PRs (HIGH under bump-per-PR policy)
 
 Two or more in-flight branches each bump the manifest version to the IDENTICAL next value. The hunks
-are identical, so whichever PR merges second rebases/merges cleanly with ZERO version movement —
+are identical, so whichever PR merges second rebases/merges cleanly with ZERO version movement,
 silently violating a bump-per-PR policy, with no conflict raised to force a human decision. The
 failure is invisible precisely because git sees agreement where the policy sees collision.
 
@@ -367,9 +367,9 @@ curation-quality nit, not this finding); repos where none of the listed artifact
 (nothing at risk of being swept in).
 
 Severity: HIGH for a pre-first-commit (or pre-first-push) repo where the artifacts already exist
-locally — the risk is imminent and the fix is trivial, so leaving it unflagged wastes the one window
+locally. The risk is imminent and the fix is trivial, so leaving it unflagged wastes the one window
 where it's cheap to prevent. Downgrade to the §5.5 finding (still HIGH) once anything has actually
-been committed — at that point the question is no longer prevention but cleanup
+been committed: at that point the question is no longer prevention but cleanup
 (`git rm -r --cached` + add the ignore file).
 
 Added by: oss-reviewer self-mutation after a Python repo review: no ignore file anywhere in the tree
@@ -378,9 +378,9 @@ directory of a repo with zero commits, one add-all away from being committed.
 
 ### 5.16 Single-PR version bump exceeds one minor step under a bump-per-PR semver policy (HIGH)
 
-Under a "bump-per-PR" semver policy (see §5.14) that scales bump size to change type — patch for a
+Under a "bump-per-PR" semver policy (see §5.14) that scales bump size to change type (patch for a
 small fix, exactly one minor step for a feature/breaking/architectural change while a package is on
-`0.y.z` — a single PR's version diff jumping by more than one minor step (e.g. `0.3.0` -> `0.6.0`)
+`0.y.z`), a single PR's version diff jumping by more than one minor step (e.g. `0.3.0` -> `0.6.0`)
 for what the PR itself describes as one qualifying change is a policy violation invisible to CI
 (nothing asserts the delta _size_, only that a version changed) and invisible to a merge gate that
 only checks a version bump happened at all. It reads as one of: the author bundled several
@@ -408,7 +408,7 @@ changes that together justify an N-minor jump; monorepo version fields tracking 
 sub-package; the first version-bump PR after a period of unversioned commits (nothing to diff
 against as "one prior bump").
 
-Severity: HIGH when the policy is stated as binding/MUST (nothing else catches the drift — it's a
+Severity: HIGH when the policy is stated as binding/MUST (nothing else catches the drift: it's a
 convention, not a CI check); INFO when the policy is advisory.
 
 Added by: oss-reviewer self-mutation after a Python CLI PR bumped its version by three minor steps
@@ -418,7 +418,7 @@ the PR body listed only that change.
 ### 5.17 Undocumented stateful-resource exhaustion makes a repeatable test suite look regression-prone (HIGH)
 
 A test/e2e suite (or its documented prerequisite service) depends on a shared, per-process stateful
-resource — a rate limiter, a request quota, a fixed-capacity in-memory cache — that is NOT reset
+resource (a rate limiter, a request quota, a fixed-capacity in-memory cache) that is NOT reset
 between suite runs. Nothing in the suite's own docs (README, CLAUDE.md, the suite's own
 behaviour-contract doc) tells a contributor that running it more than once or twice in a row against
 the same live process will start failing with errors that look exactly like a real regression (e.g.
@@ -497,8 +497,8 @@ passed each); neither repo's docs mention the throttle or the restart.
 ### 5.19 Hedged closing keyword in a PR body still triggers GitHub's unconditional auto-close (CRITICAL)
 
 GitHub host: a PR body uses a GitHub closing keyword (`closes`/`fixes`/`resolves` + `#N`) inside a
-sentence that hedges the closure on a human condition — "Closes #N **if** review agrees the evidence
-is sufficient; otherwise leave #N open" — intending the issue to stay open pending a judgment call.
+sentence that hedges the closure on a human condition ("Closes #N **if** review agrees the evidence
+is sufficient; otherwise leave #N open"), intending the issue to stay open pending a judgment call.
 GitHub's issue-linking parser has no concept of a conditional: it matches the keyword immediately
 followed by the reference and links/auto-closes regardless of what surrounding prose says. The
 author's careful hedge (often written specifically because the fix is unconfirmed/hypothesis-only,
@@ -542,8 +542,8 @@ not be reproduced.
 ### 5.20 New operational script added to a documented scripts/ directory without a matching docs entry (INFO / HIGH)
 
 A repo establishes the convention that every script under `scripts/` gets a one-line (or multi-line
-usage block) entry in the project's own docs — typically a `## Commands` section in `CLAUDE.md`
-and/or a dedicated section in `README.md` — for an _existing_ script (e.g. `scripts/<script>.sh` is
+usage block) entry in the project's own docs (typically a `## Commands` section in `CLAUDE.md`
+and/or a dedicated section in `README.md`) for an _existing_ script (e.g. `scripts/<script>.sh` is
 listed with its flags in both places). A PR then adds a **new** script to the same directory
 (`scripts/<new>.sh`) with its own `--help` but never touches `CLAUDE.md` / `README.md` to add the
 matching entry. The new script works fine standalone, so nothing breaks — but the docs now silently
@@ -568,8 +568,8 @@ maintainer-only/non-user-facing if the project documents that convention; one-of
 scripts clearly out of scope for a "Commands" list (judge via the script's own `--help` framing — a
 script addressed to "the orchestrator" or "CI only" is a weaker case for INFO rather than HIGH).
 
-Severity: HIGH when the new script is user-invokable and mutates state (deploy, delete, schedule) —
-a stranger has no way to discover it exists short of reading `scripts/`. INFO when the script is
+Severity: HIGH when the new script is user-invokable and mutates state (deploy, delete, schedule): a
+stranger has no way to discover it exists short of reading `scripts/`. INFO when the script is
 read-only/reporting and low-stakes to miss.
 
 Added by: oss-reviewer self-mutation after a new read-only KMS audit script with an optional

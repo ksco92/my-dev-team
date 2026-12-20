@@ -15,22 +15,22 @@ owner's house style (§8). Where evidence is weak, this file says so instead of 
 
 ## 1. Content baseline (what a README must answer)
 
-GitHub's official five, plus license — an automated gate can check each is answerable from the
-README alone:
+GitHub's official five, plus license (an automated gate can check each is answerable from the README
+alone):
 
 1. **What** the project does (title + short description).
-2. **Why** it is useful — the value proposition. Empirically the most common structural gap, and
+2. **Why** it is useful: the value proposition. Empirically the most common structural gap, and
    unclear goals cause outright rejection by prospective users/contributors (CSCW 2019: the README
    is "the project's welcome mat"; every interviewed contributor evaluated it).
 3. **How** to get started (install + a working first use).
 4. **Where** to get help (docs links, issues).
 5. **Who** maintains it + how to contribute.
-6. **License** — visibly. 64% of users rate a license very important for using, 67% for
-   contributing; it was rated the single most important documentation. A missing LICENSE file is a
-   BLOCKER for any public repo.
+6. **License**: visibly. 64% of users rate a license very important for using, 67% for contributing;
+   it was rated the single most important documentation. A missing LICENSE file is a BLOCKER for any
+   public repo.
 
-Also required: a **dated status paragraph** (project maturity, what's shipped, what's not) —
-status/"is this alive?" is the second most-missed content class, and README comprehensiveness
+Also required: a **dated status paragraph** (project maturity, what's shipped, what's not).
+Status/"is this alive?" is the second most-missed content class, and README comprehensiveness
 measurably predicts new-contributor attraction (9,977-repo npm regression).
 
 ## 2. Structure (the lintable ordering)
@@ -60,16 +60,16 @@ adapted to house style:
 ```
 
 ToC required at ≥100 lines. Benchmarks, when present: only numbers from a committed, regenerable
-report (link it), with environment + date + methodology pointer — never hand-carried numbers (see
+report (link it), with environment + date + methodology pointer, never hand-carried numbers (see
 §3). The Performance section carries the current release's numbers only; per-release deltas ("from X
 to Y since version N") belong in a changelog.
 
 **Audience rule.** Sections 1–7 are written for a _user of the published artifact_: someone deciding
-in thirty seconds whether to install it, then installing it. Contributor material — toolchain setup,
+in thirty seconds whether to install it, then installing it. Contributor material (toolchain setup,
 the gate/CI table, coverage-tool quirks, mutation-testing results, code reading paths through doc
-comments, regeneration procedures — goes to `CONTRIBUTING.md` (or `DEVELOPMENT.md` / the doc
-comments themselves) with ONE link from the Contributing section. It never appears before Usage. A
-"Setup from scratch" section that installs a toolchain is contributor material, not Install.
+comments, regeneration procedures) goes to `CONTRIBUTING.md` (or `DEVELOPMENT.md` / the doc comments
+themselves) with ONE link from the Contributing section. It never appears before Usage. A "Setup
+from scratch" section that installs a toolchain is contributor material, not Install.
 
 **Limitations** get their own section ("Known limitations" / "Compatibility") placed after Usage:
 one line per limitation, the detail behind a link. The value proposition and the status paragraph
@@ -78,19 +78,19 @@ the order backwards. A limitation bullet states the boundary and its trigger, ne
 occurs ("rare in practice").
 
 **Length budget.** Target ≤250 lines. Exempt from the budget: user-facing API reference (every
-export documented with an example) and any table that shows the project's competitiveness —
-benchmarks, comparisons against alternatives, feature matrices, measured data. Those tables stay in
-the README in full; only their _methodology_ moves to the linked report. Everything else over budget
-links out rather than expanding.
+export documented with an example) and any table that shows the project's competitiveness
+(benchmarks, comparisons against alternatives, feature matrices, measured data). Those tables stay
+in the README in full; only their _methodology_ moves to the linked report. Everything else over
+budget links out rather than expanding.
 
 **Multi-surface projects** (a library plus a CLI plus bindings): Install lists each surface as its
 own one-liner, largest audience first; an unpublished channel gets one line ("not yet published;
 from source: `<one command>`"), never a toolchain tutorial. Quickstart shows one complete example
 per surface in the same order. When the README doubles as the registry long description (`readme =`
 in `pyproject.toml`, `readme` in `Cargo.toml`, `README.md` picked up by npm), the first screen must
-make sense to a reader on that registry's page — a pip user must not meet rustup first.
+make sense to a reader on that registry's page: a pip user must not meet rustup first.
 
-## 3. Correctness — anti-drift (the highest-weight review dimension)
+## 3. Correctness: anti-drift (the highest-weight review dimension)
 
 Doc drift is the dominant measured failure mode in open source (GitHub survey: 93% of users hit
 incomplete/outdated docs; 60% of contributors never fix docs). Rules, all reviewable:
@@ -125,7 +125,7 @@ incomplete/outdated docs; 60% of contributors never fix docs). Rules, all review
   shows it), and markdown never uses rustdoc intra-doc link syntax (``[`crate::item`]``). A numeral
   that summarises another file's list is re-counted against that list.
 
-## 4. Badges — signal, not fruit salad
+## 4. Badges: signal, not fruit salad
 
 Peer-reviewed evidence (EMSE 2020 npm study; 2024 100k-repo GAM study): badges backed by real
 automated analysis ("assessment signals") correlate with genuinely better projects; cheap info
@@ -144,7 +144,7 @@ badges are noise; **more than ~5 badges correlates with FEWER downloads** for po
 - Badge row sits directly under the title (house style), one line per badge in source for reviewable
   diffs.
 
-## 5. Discoverability — humans first, machines honestly
+## 5. Discoverability: humans first, machines honestly
 
 **Classic (verified, do all of it):** H1 exactly = the name a user installs (when the repo or engine
 name differs from the package name, the package name is the H1 and the repo/engine name goes in the
@@ -177,8 +177,8 @@ support is absent. Therefore:
    you didn't verify.
 2. Sort every candidate paragraph by audience (§2 audience rule) BEFORE drafting: user-facing stays,
    contributor-facing goes to `CONTRIBUTING.md` (create it in the same change if it does not exist).
-   Then draft in the §2 order, house voice: bold value-prop opening (§8 — declarative, specific, no
-   marketing fluff, inviting: lead with what the reader can do, not with what the tool cannot),
+   Then draft in the §2 order, house voice: bold value-prop opening (§8, declarative, specific, no
+   marketing fluff, inviting; lead with what the reader can do, not with what the tool cannot),
    dated status, install-every-channel, smallest-complete quickstart, limitations after Usage. Check
    the length budget last and link out, never compress prose into denser prose.
 3. Wire executable examples (§3) where the ecosystem supports it.
@@ -231,10 +231,10 @@ Checklist (each item is a concrete check):
       replicate without inference
 - [ ] Audience and length (§2): no contributor material (toolchain setup, gate tables,
       coverage/mutation internals, code reading paths) before Usage or outside a single Contributing
-      link — MEDIUM; benchmark methodology inline instead of linked — MEDIUM; limitations in the
-      opening paragraph or ahead of the quickstart — MEDIUM; over the line budget without the
-      API-reference or competitiveness-table exemption — MEDIUM; on a multi-surface project, the
-      first screen unusable for the registry that renders this README — HIGH
+      link: MEDIUM; benchmark methodology inline instead of linked: MEDIUM; limitations in the
+      opening paragraph or ahead of the quickstart: MEDIUM; over the line budget without the
+      API-reference or competitiveness-table exemption: MEDIUM; on a multi-surface project, the
+      first screen unusable for the registry that renders this README: HIGH
 
 ## 8. House style (owner's fingerprint)
 
@@ -242,7 +242,7 @@ Checklist (each item is a concrete check):
   its differentiator ("X is the Y that Z — no A, no B").
 - "Status (Month YYYY):" paragraph with real channels and real caveats.
 - Install lists every real channel with its one-liner.
-- Links point INTO the repo (spec/, packages/, docs/) — the README is a hub, not a silo. A README
+- Links point INTO the repo (spec/, packages/, docs/): the README is a hub, not a silo. A README
   that is a PyPI long description links repository files by absolute URL, since PyPI keeps a
   relative link as written; in-page anchors stay relative.
 - Honest limitations: a one-line pointer inline where a user would hit one, the full list in a
@@ -253,7 +253,7 @@ Checklist (each item is a concrete check):
 
 ## Self-mutation rule
 
-Maintained by the **orchestrating session only** through the `lessons` skill — never by a delegated
+Maintained by the **orchestrating session only** through the `lessons` skill, never by a delegated
 subagent or headless worker. Subagents propose durable README lessons under
 `Proposed learned pattern:` (imperative, one sentence, two at most, no date, no repo name, no "added
 after" tail), and the orchestrator lands them in `ksco92/my-dev-team`. Keep the research grounding
