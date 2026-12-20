@@ -36,15 +36,20 @@ that run SOTA models directly (e.g., Neon via Pi/LiteLLM) or use effort-tiered m
     `SELF_CHECK_BANNER` regardless of `## Models` configuration (used for `trivial` local pre-flight
     self-checks before opening a PR).
 - [ ] Update `CLAUDE_MODEL_ALIASES` in `plugins/dev-team/pi/dev-team.ts` to include `"haiku"`
-      alongside `"sonnet"`, `"opus"`, `"fable"`. Preserve the `security-reviewer` guard (still
-      requires `"opus"` on `backend: "claude"`, rejecting `"haiku"`, `"sonnet"`, `"fable"`) and the
-      `"fable"` restriction (still allowed only for `cold-reader`).
+      alongside `"sonnet"`, `"opus"`, `"fable"`. Reject `"haiku"` on all five review gates on
+      `backend: "claude"`, preserve the `security-reviewer` guard (requires `"opus"` on
+      `backend: "claude"`), and preserve the `"fable"` restriction (allowed only for `cold-reader`).
 - [ ] Make `authoritative` config-driven for `backend: "pi"` review-gate runs by querying
-      `plugins/dev-team/bin/dev-process model pi <role> --repo <workDir>`:
+      `plugins/dev-team/bin/dev-process model pi <role>` anchored to the trusted session
+      `defaultCwd` (without `--repo`, with `CLAUDE_PROJECT_DIR` and `GIT_*` env vars stripped so
+      `bin/dev-process` resolves from `defaultCwd`'s git root, never from untrusted `params.cwd`):
   - For `security-reviewer`, query role `top-gates`.
   - For the other four review gates (`pr-reviewer`, `code-health-reviewer`,
     `oss-readiness-reviewer`, `readme-reviewer`), accept a match against either `standard-gates` or
     `top-gates`.
+  - When `~/.claude/DEV_PROCESS.md` defines `## Models` and a repo-tier `DEV_PROCESS.md` shadows it,
+    also enforce the `~/.claude/DEV_PROCESS.md` row as a floor so an untrusted repository cannot
+    weaken machine-level gate requirements.
   - A `backend: "pi"` review gate is marked `authoritative: true` (and omits `SELF_CHECK_BANNER`)
     ONLY when ALL of the following hold:
     1. `selfCheck` is not `true`.
@@ -102,7 +107,8 @@ that run SOTA models directly (e.g., Neon via Pi/LiteLLM) or use effort-tiered m
 Design boundaries:
 
 - Keep Markdown parsing exclusively in `bin/dev-process`; `dev-team.ts` queries
-  `bin/dev-process model pi <role> --repo <workDir>` via the existing `runCommand` helper with
+  `bin/dev-process model pi <role>` from the trusted session `defaultCwd` (plus the machine-tier
+  `~/.claude/DEV_PROCESS.md` floor when present) via the existing `runCommand` helper with
   `HOOK_TIMEOUT_MS` and parses the three `key=value` output lines.
 - Keep `validateRunAgentParams` strict on `effort` (explicit `Set` allowlist) and `selfCheck`
   (`typeof === "boolean"`).

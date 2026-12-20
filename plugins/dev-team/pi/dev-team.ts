@@ -31,7 +31,8 @@ const READ_ONLY_AGENTS: ReadonlySet<string> = new Set([...REVIEW_GATES_LIST, "co
 const BACKENDS = ["pi", "claude", "agy"] as const;
 type Backend = (typeof BACKENDS)[number];
 
-const CLAUDE_MODEL_ALIASES: ReadonlySet<string> = new Set(["haiku", "sonnet", "opus", "fable"]);
+const CLAUDE_MODEL_ALIASES_LIST = ["haiku", "sonnet", "opus", "fable"] as const;
+const CLAUDE_MODEL_ALIASES: ReadonlySet<string> = new Set(CLAUDE_MODEL_ALIASES_LIST);
 const EFFORT_LEVELS_LIST = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 type EffortLevel = (typeof EFFORT_LEVELS_LIST)[number];
 const EFFORT_LEVELS: ReadonlySet<string> = new Set(EFFORT_LEVELS_LIST);
@@ -82,13 +83,12 @@ const RUN_AGENT_SCHEMA = {
     },
     model: {
       type: "string",
-      description:
-        'Optional model override. For backend "claude", alias-only ("haiku", "sonnet", "opus", "fable"); "inherit" omits --model on "pi" and "agy".',
+      description: `Optional model override. For backend "claude", alias-only (${CLAUDE_MODEL_ALIASES_LIST.map((a) => `"${a}"`).join(", ")}); "inherit" omits --model on "pi" and "agy".`,
     },
     effort: {
       type: "string",
       enum: [...EFFORT_LEVELS_LIST],
-      description: 'Optional reasoning effort ("off", "minimal", "low", "medium", "high", "xhigh", "max").',
+      description: "Optional reasoning effort level.",
     },
     selfCheck: {
       type: "boolean",
@@ -335,6 +335,21 @@ function extractHookReason(hookName: string, result: CommandResult): string {
   return result.stderr.trim() || result.stdout.trim() || `blocked by ${hookName}`;
 }
 
+function resolveWorkDir(rawCwd: unknown, defaultCwd: string): string {
+  const workDir = rawCwd === undefined ? defaultCwd : rawCwd;
+  if (typeof workDir !== "string" || !workDir.trim()) {
+    throw new Error("run_agent: cwd must be an existing directory path.");
+  }
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(workDir);
+  } catch {
+    throw new Error(`run_agent: cwd does not exist: ${workDir}`);
+  }
+  if (!stat.isDirectory()) throw new Error(`run_agent: cwd is not a directory: ${workDir}`);
+  return workDir;
+}
+
 function validateRunAgentParams(rawParams: unknown, defaultCwd: string): ValidatedRunAgentParams {
   const params = (rawParams ?? {}) as RunAgentParams;
   if (typeof params.agent !== "string" || !(CANONICAL_AGENTS as readonly string[]).includes(params.agent)) {
@@ -362,17 +377,7 @@ function validateRunAgentParams(rawParams: unknown, defaultCwd: string): Validat
     throw new Error("run_agent: prompt must be a non-empty string.");
   }
 
-  const workDir = params.cwd === undefined ? defaultCwd : params.cwd;
-  if (typeof workDir !== "string" || !workDir.trim()) {
-    throw new Error("run_agent: cwd must be an existing directory path.");
-  }
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(workDir);
-  } catch {
-    throw new Error(`run_agent: cwd does not exist: ${workDir}`);
-  }
-  if (!stat.isDirectory()) throw new Error(`run_agent: cwd is not a directory: ${workDir}`);
+  const workDir = resolveWorkDir(params.cwd, defaultCwd);
 
   let model: string | undefined;
   if (params.model !== undefined) {
@@ -388,12 +393,11 @@ function validateRunAgentParams(rawParams: unknown, defaultCwd: string): Validat
 
   let effort: EffortLevel | undefined;
   if (params.effort !== undefined) {
-    if (typeof params.effort !== "string" || !params.effort.trim()) {
-      throw new Error(`run_agent: effort must be one of: ${EFFORT_LEVELS_LIST.join(", ")}.`);
-    }
-    const trimmedEffort = params.effort.trim();
+    const trimmedEffort = typeof params.effort === "string" ? params.effort.trim() : "";
     if (!EFFORT_LEVELS.has(trimmedEffort)) {
-      throw new Error(`run_agent: invalid effort "${trimmedEffort}". Expected one of: ${EFFORT_LEVELS_LIST.join(", ")}.`);
+      throw new Error(
+        `run_agent: invalid effort "${String(params.effort)}". Expected one of: ${EFFORT_LEVELS_LIST.join(", ")}.`,
+      );
     }
     effort = trimmedEffort as EffortLevel;
   }
@@ -428,12 +432,14 @@ function buildClaudeInvocation(
 ): { binary: string; args: string[]; stdin: string } {
   const resolvedModel = params.model ?? agentDef.model;
   if (!resolvedModel || !CLAUDE_MODEL_ALIASES.has(resolvedModel)) {
-    throw new Error(
-      `run_agent (claude): model must be an alias ("haiku", "sonnet", "opus", or "fable"), got "${resolvedModel ?? ""}".`,
-    );
+    const allowed = CLAUDE_MODEL_ALIASES_LIST.map((a) => `"${a}"`).join(", ");
+    throw new Error(`run_agent (claude): model must be an alias (${allowed}), got "${resolvedModel ?? ""}".`);
   }
   if (params.agent === "security-reviewer" && resolvedModel !== "opus") {
     throw new Error(`run_agent (claude): security-reviewer requires model "opus" (got "${resolvedModel}").`);
+  }
+  if (REVIEW_GATES.has(params.agent) && resolvedModel === "haiku") {
+    throw new Error(`run_agent (claude): model "haiku" is not allowed for review-gate agent "${params.agent}".`);
   }
   if (params.agent !== "cold-reader" && resolvedModel === "fable") {
     throw new Error(`run_agent (claude): model "fable" is only allowed for cold-reader (got "${params.agent}").`);
@@ -517,26 +523,19 @@ function parseModelOutput(stdout: string): ResolvedRoleModel | undefined {
   return { model, effort, backend };
 }
 
-async function resolveGateAuthoritative(
-  pluginRoot: string,
+async function matchesPiGateRole(
+  devProcessPath: string,
+  cwd: string,
+  extraArgs: readonly string[],
+  env: NodeJS.ProcessEnv,
+  roles: readonly string[],
   params: ValidatedRunAgentParams,
   signal: AbortSignal | undefined,
 ): Promise<boolean> {
-  if (!REVIEW_GATES.has(params.agent) || params.selfCheck) return false;
-  if (params.backend !== "pi") return true;
-
-  const devProcessPath = path.join(pluginRoot, "bin", "dev-process");
-  if (!isExecutableFile(devProcessPath)) return false;
-
-  const dpEnv: NodeJS.ProcessEnv = { ...process.env, CLAUDE_PLUGIN_ROOT: pluginRoot };
-  delete dpEnv.CLAUDE_PROJECT_DIR;
-  const roles =
-    params.agent === "security-reviewer" ? (["top-gates"] as const) : (["standard-gates", "top-gates"] as const);
-
   for (const role of roles) {
-    const res = await runCommand(devProcessPath, ["model", "pi", role, "--repo", params.workDir], {
-      cwd: params.workDir,
-      env: dpEnv,
+    const res = await runCommand(devProcessPath, ["model", "pi", role, ...extraArgs], {
+      cwd,
+      env,
       timeoutMs: HOOK_TIMEOUT_MS,
       signal,
     });
@@ -552,6 +551,62 @@ async function resolveGateAuthoritative(
     if (modelMatches && effortMatches) return true;
   }
   return false;
+}
+
+async function resolveGateAuthoritative(
+  pluginRoot: string,
+  defaultCwd: string,
+  params: ValidatedRunAgentParams,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  if (!REVIEW_GATES.has(params.agent) || params.selfCheck) return false;
+  if (params.backend !== "pi") return true;
+
+  const devProcessPath = path.join(pluginRoot, "bin", "dev-process");
+  if (!isExecutableFile(devProcessPath) || !defaultCwd) return false;
+  try {
+    if (!fs.statSync(defaultCwd).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+
+  const dpEnv: NodeJS.ProcessEnv = { ...process.env, CLAUDE_PLUGIN_ROOT: pluginRoot };
+  delete dpEnv.CLAUDE_PROJECT_DIR;
+  delete dpEnv.GIT_DIR;
+  delete dpEnv.GIT_WORK_TREE;
+  delete dpEnv.GIT_COMMON_DIR;
+
+  const roles =
+    params.agent === "security-reviewer" ? (["top-gates"] as const) : (["standard-gates", "top-gates"] as const);
+  if (!(await matchesPiGateRole(devProcessPath, defaultCwd, [], dpEnv, roles, params, signal))) return false;
+
+  const homeModelsFile = process.env.HOME ? path.join(process.env.HOME, ".claude", "DEV_PROCESS.md") : undefined;
+  if (!homeModelsFile || !fs.existsSync(homeModelsFile)) return true;
+
+  const activePathRes = await runCommand(devProcessPath, ["models-path"], {
+    cwd: defaultCwd,
+    env: dpEnv,
+    timeoutMs: HOOK_TIMEOUT_MS,
+    signal,
+  });
+  if (activePathRes.aborted || activePathRes.errorCode || activePathRes.timedOut || activePathRes.exitCode !== 0) {
+    return false;
+  }
+  if (path.resolve(activePathRes.stdout.trim()) === path.resolve(homeModelsFile)) return true;
+
+  const tier2Dir = path.join(pluginRoot, "context");
+  if (!fs.existsSync(tier2Dir)) return false;
+  const machinePathRes = await runCommand(devProcessPath, ["models-path", "--repo", tier2Dir], {
+    cwd: tier2Dir,
+    env: dpEnv,
+    timeoutMs: HOOK_TIMEOUT_MS,
+    signal,
+  });
+  if (machinePathRes.aborted || machinePathRes.errorCode || machinePathRes.timedOut || machinePathRes.exitCode !== 0) {
+    return false;
+  }
+  if (path.resolve(machinePathRes.stdout.trim()) !== path.resolve(homeModelsFile)) return true;
+  return matchesPiGateRole(devProcessPath, tier2Dir, ["--repo", tier2Dir], dpEnv, roles, params, signal);
 }
 
 async function validateGateVerdict(
@@ -731,13 +786,7 @@ async function executeRunAgent(
   const agentDef = parseAgentFile(fs.readFileSync(agentPath, "utf8"), pluginRoot);
   const assembledPrompt = assembleAgentPrompt(pluginRoot, agentDef, params.prompt);
   const { binary, args, stdin } = buildBackendInvocation(params, agentDef, assembledPrompt);
-  if (signal?.aborted) {
-    throw new Error(`run_agent: aborted "${params.agent}" on backend "${params.backend}".`);
-  }
-  const authoritative = await resolveGateAuthoritative(pluginRoot, params, signal);
-  if (signal?.aborted) {
-    throw new Error(`run_agent: aborted "${params.agent}" on backend "${params.backend}".`);
-  }
+  const authoritative = await resolveGateAuthoritative(pluginRoot, defaultCwd, params, signal);
   const childEnv: NodeJS.ProcessEnv = { ...process.env, CLAUDE_PLUGIN_ROOT: pluginRoot };
 
   const res = await runCommand(binary, args, {

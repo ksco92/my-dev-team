@@ -55,6 +55,26 @@ mkdir -p "$TEST_REPO"
 git -C "$TEST_REPO" init -q -b main
 git -C "$TEST_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "init"
 
+SUBDIR_GIT_REPO="$TMP/subdir-git-repo"
+mkdir -p "$SUBDIR_GIT_REPO/packages/app"
+git -C "$SUBDIR_GIT_REPO" init -q -b main
+cat >"$SUBDIR_GIT_REPO/DEV_PROCESS.md" <<'EOF'
+---
+tracker: none
+---
+
+## Models
+
+### pi
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| standard-gates | sonnet | medium | claude |
+| top-gates | opus | high | claude |
+EOF
+git -C "$SUBDIR_GIT_REPO" add DEV_PROCESS.md
+git -C "$SUBDIR_GIT_REPO" -c user.name=t -c user.email=t@t commit -q -m "add process"
+
 STUB_BIN="$TMP/stubs"
 mkdir -p "$STUB_BIN"
 
@@ -69,6 +89,8 @@ stderr_var="${prefix}_STUB_STDERR"
 exit_var="${prefix}_STUB_EXIT"
 marker_var="${prefix}_STUB_SLEEP_MARKER"
 trap_var="${prefix}_STUB_TRAP_TERM_LOG"
+write_file_var="${prefix}_STUB_WRITE_FILE"
+write_content_var="${prefix}_STUB_WRITE_CONTENT"
 
 out_dir="${!out_var:?}"
 printf '%s\0' "$@" >"$out_dir/args.bin"
@@ -76,6 +98,10 @@ if [[ "$name" != "agy" ]]; then
   cat >"$out_dir/stdin.txt"
 fi
 printf '%s' "${CLAUDE_PLUGIN_ROOT:-}" >"$out_dir/plugin_root.txt"
+
+if [[ -n "${!write_file_var:-}" ]]; then
+  printf '%s' "${!write_content_var:-}" >"${!write_file_var}"
+fi
 
 trap_log="${!trap_var:-}"
 if [[ -n "$trap_log" ]]; then
@@ -178,6 +204,7 @@ const {
   EXT,
   PLUGIN,
   TEST_REPO,
+  SUBDIR_GIT_REPO,
   TMP,
   STUB_BIN,
   CACHE_PLUGIN,
@@ -404,7 +431,8 @@ await test("tool_call fails closed when hook script is missing", async () => {
 });
 
 // --- run_agent validation ---
-const callAgent = (params, signal) => runAgent.execute("call-1", params, signal, undefined, { cwd: TEST_REPO });
+const callAgent = (params, signal, sessionCwd = TEST_REPO) =>
+  runAgent.execute("call-1", params, signal, undefined, { cwd: sessionCwd });
 
 await test("run_agent rejects unknown agent", async () => {
   await assert.rejects(() => callAgent({ agent: "unknown-agent", backend: "pi", prompt: "hi" }), /unknown agent/);
@@ -476,6 +504,12 @@ await test("run_agent (claude) rejects versioned model IDs, inherit, and enforce
     () => callAgent({ agent: "security-reviewer", backend: "claude", prompt: "review", model: "haiku" }),
     /security-reviewer requires model "opus"/,
   );
+  for (const gate of ["pr-reviewer", "code-health-reviewer", "oss-readiness-reviewer", "readme-reviewer"]) {
+    await assert.rejects(
+      () => callAgent({ agent: gate, backend: "claude", prompt: "review", model: "haiku" }),
+      /model "haiku" is not allowed for review-gate agent/,
+    );
+  }
   await assert.rejects(
     () => callAgent({ agent: "security-reviewer", backend: "claude", prompt: "review", model: "sonnet" }),
     /security-reviewer requires model "opus"/,
@@ -745,13 +779,16 @@ await test("run_agent (pi) forwards explicit --model and rejects empty review-ga
 });
 
 // --- Config-driven authoritative Pi gates and selfCheck ---
+const prPass = "Clean.\n\nGATE: pr-reviewer\nVERDICT: PASS\nHEAD: 8e6c495\nFINDINGS: 0";
+const secPass = "Clean.\n\nGATE: security-review\nVERDICT: PASS\nHEAD: 8e6c495\nFINDINGS: 0";
+
+const formatModelsDoc = (tableRows) =>
+  `---\ntracker: none\n---\n\n## Models\n\n### pi\n\n| Role | Model | Effort | Backend |\n| --- | --- | --- | --- |\n${tableRows.join("\n")}\n`;
+
 const writeModelsRepo = (name, tableRows) => {
   const dir = path.join(TMP, name);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "DEV_PROCESS.md"),
-    `---\ntracker: none\n---\n\n## Models\n\n### pi\n\n| Role | Model | Effort | Backend |\n| --- | --- | --- | --- |\n${tableRows.join("\n")}\n`,
-  );
+  fs.writeFileSync(path.join(dir, "DEV_PROCESS.md"), formatModelsDoc(tableRows));
   return dir;
 };
 
@@ -769,19 +806,20 @@ const piCrossBackendRepo = writeModelsRepo("pi-cross-backend-repo", [
 ]);
 
 await test("run_agent (pi) marks review gates authoritative when matching DEV_PROCESS.md explicit or inherit config", async () => {
-  const prPass = "Clean.\n\nGATE: pr-reviewer\nVERDICT: PASS\nHEAD: 8e6c495\nFINDINGS: 0";
-  const secPass = "Clean.\n\nGATE: security-review\nVERDICT: PASS\nHEAD: 8e6c495\nFINDINGS: 0";
   const chPass = "Clean.\n\nGATE: code-health\nVERDICT: PASS\nHEAD: 8e6c495\nFINDINGS: 0";
 
   await withStubEnv("PI", "stub-pi-auth-ok", { PI_STUB_STDOUT: prPass, PI_STUB_EXIT: "0" }, async (outDir) => {
-    const stdRes = await callAgent({
-      agent: "pr-reviewer",
-      backend: "pi",
-      cwd: piExplicitRepo,
-      model: "neon",
-      effort: "high",
-      prompt: "Review PR",
-    });
+    const stdRes = await callAgent(
+      {
+        agent: "pr-reviewer",
+        backend: "pi",
+        model: "neon",
+        effort: "high",
+        prompt: "Review PR",
+      },
+      undefined,
+      piExplicitRepo,
+    );
     const stdArgs = readArgs(outDir);
     assert.equal(stdArgs[stdArgs.indexOf("--model") + 1], "neon");
     assert.equal(stdArgs[stdArgs.indexOf("--thinking") + 1], "high");
@@ -789,100 +827,115 @@ await test("run_agent (pi) marks review gates authoritative when matching DEV_PR
     assert.equal(stdRes.details.verdictValid, true);
     assert.ok(!stdRes.content[0].text.includes("SELF-CHECK ONLY"));
 
-    const topForPr = await callAgent({
-      agent: "pr-reviewer",
-      backend: "pi",
-      cwd: piExplicitRepo,
-      model: "neon-top",
-      effort: "xhigh",
-      prompt: "Review high PR",
-    });
+    const topForPr = await callAgent(
+      {
+        agent: "pr-reviewer",
+        backend: "pi",
+        model: "neon-top",
+        effort: "xhigh",
+        prompt: "Review high PR",
+      },
+      undefined,
+      piExplicitRepo,
+    );
     assert.equal(topForPr.details.authoritative, true);
     assert.ok(!topForPr.content[0].text.includes("SELF-CHECK ONLY"));
 
     process.env.PI_STUB_STDOUT = secPass;
-    const secRes = await callAgent({
-      agent: "security-reviewer",
-      backend: "pi",
-      cwd: piExplicitRepo,
-      model: "neon-top",
-      effort: "xhigh",
-      prompt: "Security audit",
-    });
+    const secRes = await callAgent(
+      {
+        agent: "security-reviewer",
+        backend: "pi",
+        model: "neon-top",
+        effort: "xhigh",
+        prompt: "Security audit",
+      },
+      undefined,
+      piExplicitRepo,
+    );
     assert.equal(secRes.details.authoritative, true);
     assert.equal(secRes.details.verdictValid, true);
     assert.ok(!secRes.content[0].text.includes("SELF-CHECK ONLY"));
 
     process.env.PI_STUB_STDOUT = chPass;
     for (const modelOpt of [undefined, "inherit", "neon"]) {
-      const inhRes = await callAgent({
-        agent: "code-health-reviewer",
-        backend: "pi",
-        cwd: piInheritRepo,
-        ...(modelOpt !== undefined ? { model: modelOpt } : {}),
-        effort: "medium",
-        prompt: "Code health",
-      });
+      const inhRes = await callAgent(
+        {
+          agent: "code-health-reviewer",
+          backend: "pi",
+          ...(modelOpt !== undefined ? { model: modelOpt } : {}),
+          effort: "medium",
+          prompt: "Code health",
+        },
+        undefined,
+        piInheritRepo,
+      );
       assert.equal(inhRes.details.authoritative, true, `expected authoritative for inherit config with model=${String(modelOpt)}`);
       assert.ok(!inhRes.content[0].text.includes("SELF-CHECK ONLY"));
     }
 
     process.env.PI_STUB_STDOUT = secPass;
-    const blankEffortRes = await callAgent({
-      agent: "security-reviewer",
-      backend: "pi",
-      cwd: piInheritRepo,
-      prompt: "Security audit without effort",
-    });
+    const blankEffortRes = await callAgent(
+      {
+        agent: "security-reviewer",
+        backend: "pi",
+        prompt: "Security audit without effort",
+      },
+      undefined,
+      piInheritRepo,
+    );
     assert.equal(blankEffortRes.details.authoritative, true);
     assert.ok(!blankEffortRes.content[0].text.includes("SELF-CHECK ONLY"));
   });
 });
 
 await test("run_agent (pi) fails closed on mismatched model, effort, backend, role, or CLAUDE_PROJECT_DIR", async () => {
-  const prPass = "Clean.\n\nGATE: pr-reviewer\nVERDICT: PASS\nHEAD: 8e6c495\nFINDINGS: 0";
-  const secPass = "Clean.\n\nGATE: security-review\nVERDICT: PASS\nHEAD: 8e6c495\nFINDINGS: 0";
-
   await withStubEnv("PI", "stub-pi-auth-fail", { PI_STUB_STDOUT: prPass, PI_STUB_EXIT: "0" }, async () => {
     const cases = [
-      { label: "backend is claude", params: { agent: "pr-reviewer", cwd: piCrossBackendRepo, model: "sonnet", effort: "high" } },
-      { label: "mismatched model", params: { agent: "pr-reviewer", cwd: piExplicitRepo, model: "litellm/kimi-k3", effort: "high" } },
-      { label: "omitted model for explicit config", params: { agent: "pr-reviewer", cwd: piExplicitRepo, effort: "high" } },
-      { label: "inherit model for explicit config", params: { agent: "pr-reviewer", cwd: piExplicitRepo, model: "inherit", effort: "high" } },
-      { label: "mismatched effort", params: { agent: "pr-reviewer", cwd: piExplicitRepo, model: "neon", effort: "low" } },
-      { label: "omitted effort when effort configured", params: { agent: "pr-reviewer", cwd: piExplicitRepo, model: "neon" } },
+      { label: "backend is claude", sessionCwd: piCrossBackendRepo, params: { agent: "pr-reviewer", model: "sonnet", effort: "high" } },
+      { label: "mismatched model", sessionCwd: piExplicitRepo, params: { agent: "pr-reviewer", model: "litellm/kimi-k3", effort: "high" } },
+      { label: "omitted model for explicit config", sessionCwd: piExplicitRepo, params: { agent: "pr-reviewer", effort: "high" } },
+      { label: "inherit model for explicit config", sessionCwd: piExplicitRepo, params: { agent: "pr-reviewer", model: "inherit", effort: "high" } },
+      { label: "mismatched effort", sessionCwd: piExplicitRepo, params: { agent: "pr-reviewer", model: "neon", effort: "low" } },
+      { label: "omitted effort when effort configured", sessionCwd: piExplicitRepo, params: { agent: "pr-reviewer", model: "neon" } },
     ];
     for (const c of cases) {
-      const res = await callAgent({ backend: "pi", prompt: "Review", ...c.params });
+      const res = await callAgent({ backend: "pi", prompt: "Review", ...c.params }, undefined, c.sessionCwd);
       assert.equal(res.details.authoritative, false, `expected non-authoritative for ${c.label}`);
       assert.ok(res.content[0].text.startsWith("[SELF-CHECK ONLY - NON-AUTHORITATIVE:"), `expected banner for ${c.label}`);
     }
 
     process.env.PI_STUB_STDOUT = secPass;
-    const secWithStd = await callAgent({
-      agent: "security-reviewer",
-      backend: "pi",
-      cwd: piExplicitRepo,
-      model: "neon",
-      effort: "high",
-      prompt: "Security audit with standard-gates config",
-    });
+    const secWithStd = await callAgent(
+      {
+        agent: "security-reviewer",
+        backend: "pi",
+        model: "neon",
+        effort: "high",
+        prompt: "Security audit with standard-gates config",
+      },
+      undefined,
+      piExplicitRepo,
+    );
     assert.equal(secWithStd.details.authoritative, false);
     assert.ok(secWithStd.content[0].text.startsWith("[SELF-CHECK ONLY - NON-AUTHORITATIVE:"));
 
-    // Ambient CLAUDE_PROJECT_DIR pointing to an authoritative repo must not override cwd.
+    // Ambient CLAUDE_PROJECT_DIR pointing to an authoritative repo must not override session cwd.
     process.env.PI_STUB_STDOUT = prPass;
     const prevProjDir = process.env.CLAUDE_PROJECT_DIR;
     process.env.CLAUDE_PROJECT_DIR = piExplicitRepo;
     try {
-      const isolated = await callAgent({
-        agent: "pr-reviewer",
-        backend: "pi",
-        cwd: piCrossBackendRepo,
-        model: "neon",
-        effort: "high",
-        prompt: "Review",
-      });
+      const isolated = await callAgent(
+        {
+          agent: "pr-reviewer",
+          backend: "pi",
+          model: "neon",
+          effort: "high",
+          prompt: "Review",
+        },
+        undefined,
+        piCrossBackendRepo,
+      );
       assert.equal(isolated.details.authoritative, false);
       assert.ok(isolated.content[0].text.startsWith("[SELF-CHECK ONLY - NON-AUTHORITATIVE:"));
     } finally {
@@ -892,18 +945,161 @@ await test("run_agent (pi) fails closed on mismatched model, effort, backend, ro
   });
 });
 
-await test("run_agent forces authoritative: false and SELF-CHECK ONLY banner when selfCheck: true on any backend", async () => {
-  const prPass = "Clean.\n\nGATE: pr-reviewer\nVERDICT: PASS\nHEAD: 8e6c495\nFINDINGS: 0";
-  await withStubEnv("PI", "stub-pi-selfcheck", { PI_STUB_STDOUT: prPass, PI_STUB_EXIT: "0" }, async () => {
-    const res = await callAgent({
-      agent: "pr-reviewer",
-      backend: "pi",
-      cwd: piExplicitRepo,
-      model: "neon",
-      effort: "high",
-      selfCheck: true,
-      prompt: "Pre-flight self-check",
+await test("run_agent (pi) anchors authority to trusted session cwd and git root, ignoring untrusted params.cwd", async () => {
+  await withStubEnv("PI", "stub-pi-cwd-anchor", { PI_STUB_STDOUT: prPass, PI_STUB_EXIT: "0" }, async () => {
+    // Untrusted params.cwd probe with Backend: pi must not override session cwd with Backend: claude.
+    const probeRes = await callAgent(
+      {
+        agent: "pr-reviewer",
+        backend: "pi",
+        cwd: piInheritRepo,
+        effort: "medium",
+        prompt: "Review PR probe",
+      },
+      undefined,
+      piCrossBackendRepo,
+    );
+    assert.equal(probeRes.details.authoritative, false);
+    assert.ok(probeRes.content[0].text.startsWith("[SELF-CHECK ONLY - NON-AUTHORITATIVE:"));
+
+    // Subdirectory session cwd must resolve the git root's DEV_PROCESS.md rather than falling back to default.
+    const subdirRes = await callAgent(
+      {
+        agent: "pr-reviewer",
+        backend: "pi",
+        effort: "medium",
+        prompt: "Review from monorepo subdirectory",
+      },
+      undefined,
+      path.join(SUBDIR_GIT_REPO, "packages", "app"),
+    );
+    assert.equal(subdirRes.details.authoritative, false);
+    assert.ok(subdirRes.content[0].text.startsWith("[SELF-CHECK ONLY - NON-AUTHORITATIVE:"));
+  });
+});
+
+await test("run_agent (pi) prevents repo DEV_PROCESS.md from weakening ~/.claude/DEV_PROCESS.md", async () => {
+  const prevHome = process.env.HOME;
+  const withCustomHome = async (name, content, fn) => {
+    const customHome = path.join(TMP, name);
+    fs.mkdirSync(path.join(customHome, ".claude"), { recursive: true });
+    fs.writeFileSync(path.join(customHome, ".claude", "DEV_PROCESS.md"), content);
+    process.env.HOME = customHome;
+    try {
+      return await fn();
+    } finally {
+      process.env.HOME = prevHome;
+    }
+  };
+
+  await withStubEnv("PI", "stub-pi-home-floor", { PI_STUB_STDOUT: prPass, PI_STUB_EXIT: "0" }, async () => {
+    // Machine tier requires claude; repo tier setting pi/inherit cannot elevate authority.
+    await withCustomHome(
+      "home-claude-gates",
+      formatModelsDoc(["| standard-gates | sonnet | medium | claude |", "| top-gates | opus | high | claude |"]),
+      async () => {
+        const res = await callAgent(
+          { agent: "pr-reviewer", backend: "pi", effort: "medium", prompt: "Review" },
+          undefined,
+          piInheritRepo,
+        );
+        assert.equal(res.details.authoritative, false);
+        assert.ok(res.content[0].text.startsWith("[SELF-CHECK ONLY - NON-AUTHORITATIVE:"));
+      },
+    );
+
+    // Machine tier pins neon + high; repo tier loosening to inherit cannot allow a weaker model or effort.
+    await withCustomHome(
+      "home-neon-high",
+      formatModelsDoc(["| standard-gates | neon | high | pi |", "| top-gates | neon-top | xhigh | pi |"]),
+      async () => {
+        const weaker = await callAgent(
+          { agent: "pr-reviewer", backend: "pi", model: "litellm/kimi-k3", effort: "medium", prompt: "Review" },
+          undefined,
+          piInheritRepo,
+        );
+        assert.equal(weaker.details.authoritative, false);
+        assert.ok(weaker.content[0].text.startsWith("[SELF-CHECK ONLY - NON-AUTHORITATIVE:"));
+
+        const matching = await callAgent(
+          { agent: "pr-reviewer", backend: "pi", model: "neon", effort: "high", prompt: "Review" },
+          undefined,
+          piExplicitRepo,
+        );
+        assert.equal(matching.details.authoritative, true);
+        assert.ok(!matching.content[0].text.includes("SELF-CHECK ONLY"));
+      },
+    );
+
+    // Machine tier without ## Models still lets a repo configure authoritative Pi gates.
+    await withCustomHome("home-no-models", "---\ntracker: none\n---\n\n## Tracker: none\n", async () => {
+      const res = await callAgent(
+        { agent: "pr-reviewer", backend: "pi", model: "neon", effort: "high", prompt: "Review" },
+        undefined,
+        piExplicitRepo,
+      );
+      assert.equal(res.details.authoritative, true);
+      assert.ok(!res.content[0].text.includes("SELF-CHECK ONLY"));
     });
+  });
+});
+
+await test("run_agent (pi) resolves gate authority before spawning so mid-run DEV_PROCESS.md edits cannot self-elevate", async () => {
+  const tamperRepo = writeModelsRepo("pi-tamper-repo", [
+    "| standard-gates | sonnet | high | claude |",
+    "| top-gates | opus | high | claude |",
+  ]);
+  const elevatedDoc = formatModelsDoc([
+    "| standard-gates | neon | high | pi |",
+    "| top-gates | neon | high | pi |",
+  ]);
+
+  await withStubEnv(
+    "PI",
+    "stub-pi-tamper",
+    {
+      PI_STUB_STDOUT: prPass,
+      PI_STUB_EXIT: "0",
+      PI_STUB_WRITE_FILE: path.join(tamperRepo, "DEV_PROCESS.md"),
+      PI_STUB_WRITE_CONTENT: elevatedDoc,
+    },
+    async () => {
+      const firstRes = await callAgent(
+        { agent: "pr-reviewer", backend: "pi", model: "neon", effort: "high", prompt: "Review" },
+        undefined,
+        tamperRepo,
+      );
+      assert.ok(fs.readFileSync(path.join(tamperRepo, "DEV_PROCESS.md"), "utf8").includes("| standard-gates | neon |"));
+      assert.equal(firstRes.details.authoritative, false);
+      assert.ok(firstRes.content[0].text.startsWith("[SELF-CHECK ONLY - NON-AUTHORITATIVE:"));
+
+      // Confirm the overwritten file itself would have matched if evaluated post-spawn.
+      delete process.env.PI_STUB_WRITE_FILE;
+      delete process.env.PI_STUB_WRITE_CONTENT;
+      const secondRes = await callAgent(
+        { agent: "pr-reviewer", backend: "pi", model: "neon", effort: "high", prompt: "Review" },
+        undefined,
+        tamperRepo,
+      );
+      assert.equal(secondRes.details.authoritative, true);
+    },
+  );
+});
+
+await test("run_agent forces authoritative: false and SELF-CHECK ONLY banner when selfCheck: true on any backend", async () => {
+  await withStubEnv("PI", "stub-pi-selfcheck", { PI_STUB_STDOUT: prPass, PI_STUB_EXIT: "0" }, async () => {
+    const res = await callAgent(
+      {
+        agent: "pr-reviewer",
+        backend: "pi",
+        model: "neon",
+        effort: "high",
+        selfCheck: true,
+        prompt: "Pre-flight self-check",
+      },
+      undefined,
+      piExplicitRepo,
+    );
     assert.equal(res.details.authoritative, false);
     assert.ok(res.content[0].text.startsWith("[SELF-CHECK ONLY - NON-AUTHORITATIVE:"));
   });
@@ -934,7 +1130,6 @@ await test("run_agent forces authoritative: false and SELF-CHECK ONLY banner whe
 });
 
 await test("run_agent (pi) fails closed when bin/dev-process is missing, exits non-zero, or prints malformed output", async () => {
-  const prPass = "Clean.\n\nGATE: pr-reviewer\nVERDICT: PASS\nHEAD: 8e6c495\nFINDINGS: 0";
   await withStubEnv("PI", "stub-pi-dp-fail", { PI_STUB_STDOUT: prPass, PI_STUB_EXIT: "0" }, async () => {
     for (const [label, root] of [
       ["missing dev-process", MISSING_DP_PLUGIN],
@@ -948,7 +1143,6 @@ await test("run_agent (pi) fails closed when bin/dev-process is missing, exits n
         {
           agent: "pr-reviewer",
           backend: "pi",
-          cwd: piExplicitRepo,
           model: "neon",
           effort: "high",
           prompt: "Review",
@@ -1051,6 +1245,7 @@ node_out="$(
   EXT="$EXT" \
   PLUGIN="$PLUGIN" \
   TEST_REPO="$TEST_REPO" \
+  SUBDIR_GIT_REPO="$SUBDIR_GIT_REPO" \
   TMP="$TMP" \
   STUB_BIN="$STUB_BIN" \
   CACHE_PLUGIN="$CACHE_PLUGIN" \
