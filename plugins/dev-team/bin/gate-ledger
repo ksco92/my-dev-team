@@ -35,18 +35,18 @@
 set -euo pipefail
 
 BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LEGACY_LEDGER_ROOT=""
-if [[ -n "${GATE_LEDGER_ROOT:-}" ]]; then
-  LEDGER_ROOT="$GATE_LEDGER_ROOT"
-elif [[ -n "${DEV_TEAM_HOME:-}" ]]; then
-  LEDGER_ROOT="$DEV_TEAM_HOME/gate-ledger"
-else
-  LEDGER_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger"
-  LEGACY_LEDGER_ROOT="$HOME/.claude/gate-ledger"
-fi
 KNOWN_GATES=(pr-reviewer code-health oss-reviewer security-review readme-writer)
 
 usage() { sed -n '/^# Usage:/,/^[^#]/{/^#/p;}' "$0"; exit 2; }
+[[ $# -ge 1 ]] || usage
+case "$1" in -h|--help) usage ;; esac
+
+# shellcheck source=../hooks/_config-home.sh disable=SC1091
+source "$BIN_DIR/../hooks/_config-home.sh"
+{
+  IFS= read -r LEDGER_ROOT
+  IFS= read -r LEGACY_LEDGER_ROOT
+} < <(dev_team_ledger_roots)
 
 is_known_gate() {
   local g
@@ -274,26 +274,36 @@ cmd_reset() {
   local path; path="$(ledger_path "$1" "$2")"
   run_locked_ledger_op reset "$path"
   echo "reset $path"
+  if [[ -n "$LEGACY_LEDGER_ROOT" ]]; then
+    local legacy; legacy="$(ledger_path "$1" "$2" "$LEGACY_LEDGER_ROOT")"
+    if [[ -f "$legacy" && ! "$legacy" -ef "$path" ]]; then
+      run_locked_ledger_op reset "$legacy"
+      echo "reset $legacy"
+    fi
+  fi
 }
 
 cmd_stats() {
   [[ $# -le 1 ]] || usage
-  local -a dirs=()
-  local dir legacy_dir f data
-  if [[ $# -eq 0 ]]; then
-    dir="$LEDGER_ROOT"
-    legacy_dir="$LEGACY_LEDGER_ROOT"
-  else
-    dir="$(dirname "$(ledger_path "$1" x)")"
-    legacy_dir=""
-    [[ -n "$LEGACY_LEDGER_ROOT" ]] && legacy_dir="$(dirname "$(ledger_path "$1" x "$LEGACY_LEDGER_ROOT")")"
-  fi
-  [[ -d "$dir" ]] && dirs+=("$dir")
-  [[ -n "$legacy_dir" && "$legacy_dir" != "$dir" && -d "$legacy_dir" ]] && dirs+=("$legacy_dir")
+  local -a candidates=("$LEDGER_ROOT") dirs=()
+  local root d prev f data
+  [[ -n "$LEGACY_LEDGER_ROOT" ]] && candidates+=("$LEGACY_LEDGER_ROOT")
+  for root in "${candidates[@]}"; do
+    if [[ $# -eq 0 ]]; then
+      d="$root"
+    else
+      d="$(dirname "$(ledger_path "$1" x "$root")")"
+    fi
+    [[ -d "$d" ]] || continue
+    for prev in "${dirs[@]+"${dirs[@]}"}"; do
+      [[ "$d" -ef "$prev" ]] && continue 2
+    done
+    dirs+=("$d")
+  done
   (( ${#dirs[@]} > 0 )) || { echo "no history"; return 0; }
   data="$(while IFS= read -r f; do
     jq -c . "$f" || { echo "gate-ledger: cannot parse $f" >&2; exit 1; }
-  done < <(find "${dirs[@]}" -name '*.history.jsonl' 2>/dev/null))"
+  done < <(find -H "${dirs[@]}" -name '*.history.jsonl' 2>/dev/null))"
   [[ -n "$data" ]] || { echo "no history"; return 0; }
   jq -rs '
     (["gate", "records", "not_clean", "findings"] | @tsv),
@@ -304,7 +314,6 @@ cmd_stats() {
   ' <<< "$data"
 }
 
-[[ $# -ge 1 ]] || usage
 cmd="$1"; shift
 case "$cmd" in
   record) cmd_record "$@" ;;
@@ -312,6 +321,5 @@ case "$cmd" in
   show)   cmd_show "$@" ;;
   reset)  cmd_reset "$@" ;;
   stats)  cmd_stats "$@" ;;
-  -h|--help) usage ;;
   *) echo "gate-ledger: unknown command '$cmd'" >&2; usage ;;
 esac

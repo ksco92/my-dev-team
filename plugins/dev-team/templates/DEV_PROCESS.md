@@ -9,7 +9,8 @@ merge_method:
 
 <!-- Fill every empty cell with a command or a rule; write "Not used" or "Not applicable" with
 where that concern lives instead. The format is ${CLAUDE_PLUGIN_ROOT}/context/dev-process-contract.md.
-Place this file at a repository root or at ~/.claude/DEV_PROCESS.md. The prettier-ignore markers
+Place this file at a repository root or at ~/.config/dev-team/DEV_PROCESS.md (or
+$DEV_TEAM_HOME/DEV_PROCESS.md; legacy fallback: ~/.claude/DEV_PROCESS.md). The prettier-ignore markers
 keep a formatter from padding the tables. -->
 
 ## Tracker: <name>
@@ -122,7 +123,8 @@ Change body template:
 
 ## Models
 
-<!-- Optional. Delete this section to inherit from ~/.claude/DEV_PROCESS.md or the plugin default.
+<!-- Optional. Delete this section to inherit from ~/.config/dev-team/DEV_PROCESS.md (or
+$DEV_TEAM_HOME/DEV_PROCESS.md; legacy fallback: ~/.claude/DEV_PROCESS.md) or the plugin default.
 Add one ### <harness> subsection per harness (claude-code, antigravity, pi, codex, or custom).
 Leave Effort blank for harness default; leave Backend blank to stay in the active harness. -->
 

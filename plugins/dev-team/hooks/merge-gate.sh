@@ -43,15 +43,14 @@
 # model has no reason to touch that file; if it does, that is itself a policy breach to review.
 set -uo pipefail
 
-LEDGER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/bin/gate-ledger"
+PLUGIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=./_config-home.sh disable=SC1091
+source "$PLUGIN_DIR/hooks/_config-home.sh"
+LEDGER="$PLUGIN_DIR/bin/gate-ledger"
 BYPASS_FILES=()
-if [[ -n "${GATE_LEDGER_ROOT:-}" ]]; then
-  BYPASS_FILES+=("$GATE_LEDGER_ROOT/.bypass")
-elif [[ -n "${DEV_TEAM_HOME:-}" ]]; then
-  BYPASS_FILES+=("$DEV_TEAM_HOME/gate-ledger/.bypass")
-else
-  BYPASS_FILES+=("${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger/.bypass" "$HOME/.claude/gate-ledger/.bypass")
-fi
+while IFS= read -r root; do
+  [[ -n "$root" ]] && BYPASS_FILES+=("$root/.bypass")
+done < <(dev_team_ledger_roots)
 W='(^|[;&|([:space:]])'
 END='([[:space:];&|)<>]|$)'
 MAIN='(refs/heads/)?(main|master)'

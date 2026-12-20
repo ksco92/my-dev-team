@@ -7,9 +7,9 @@ merge_method: merge
 
 # Development process
 
-Built-in default when neither repo root nor `~/.claude/` has `DEV_PROCESS.md`. Tickets are repo
-files, changes are local branches merged into `main`, one slice per checkout. Format:
-`${CLAUDE_PLUGIN_ROOT}/context/dev-process-contract.md`.
+Built-in default when repo, `$DEV_TEAM_HOME`, `~/.config/dev-team/`, and `~/.claude/` lack
+`DEV_PROCESS.md`. Tickets are repo files, changes are local branches merged into `main`, one slice
+per checkout. Format: `${CLAUDE_PLUGIN_ROOT}/context/dev-process-contract.md`.
 
 ## Tracker: files in the repository
 

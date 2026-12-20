@@ -8,7 +8,9 @@ merge_method: squash
 # Development process
 
 Example for a machine whose tickets and code live on GitHub and whose slices run in git worktrees.
-Place the file at a repository root or at `~/.claude/DEV_PROCESS.md`.
+Place the file at a repository root or at
+`${DEV_TEAM_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/dev-team}/DEV_PROCESS.md`
+(`~/.config/dev-team/DEV_PROCESS.md` by default; legacy fallback: `~/.claude/DEV_PROCESS.md`).
 
 ## Tracker: GitHub Issues
 

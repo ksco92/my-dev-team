@@ -13,7 +13,10 @@
 # plugin default. <repo> is --repo, else $CLAUDE_PROJECT_DIR, else the cwd's git toplevel, else the cwd.
 set -euo pipefail
 
-DEFAULT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/context/dev-process.default.md"
+PLUGIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DEFAULT="$PLUGIN_DIR/context/dev-process.default.md"
+# shellcheck source=../hooks/_config-home.sh disable=SC1091
+source "$PLUGIN_DIR/hooks/_config-home.sh"
 
 die() { echo "dev-process: $1" >&2; exit 1; }
 usage() { sed -n 's/^#   \(dev-process .*\)/\1/p' "$0" >&2; exit 1; }
@@ -65,15 +68,10 @@ load_candidates() {
   CANDIDATES=()
   # A cloned repository could point a symlink anywhere, so the repo tier refuses one.
   [[ -f "$dir/DEV_PROCESS.md" && ! -L "$dir/DEV_PROCESS.md" ]] && CANDIDATES+=("$dir/DEV_PROCESS.md")
-  local -a user_candidates=()
-  if [[ -n "${DEV_TEAM_HOME:-}" ]]; then
-    user_candidates+=("$DEV_TEAM_HOME/DEV_PROCESS.md")
-  else
-    user_candidates+=("${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/DEV_PROCESS.md" "$HOME/.claude/DEV_PROCESS.md")
-  fi
-  for f in "${user_candidates[@]}" "$DEFAULT"; do
+  while IFS= read -r f; do
     [[ -f "$f" ]] && CANDIDATES+=("$f")
-  done
+  done < <(dev_team_process_candidates)
+  if [[ -f "$DEFAULT" ]]; then CANDIDATES+=("$DEFAULT"); fi
 }
 
 resolve() {

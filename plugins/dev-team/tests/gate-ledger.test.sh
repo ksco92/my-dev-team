@@ -204,26 +204,22 @@ for bad_model in "opus@bogus" "opus@" "opus@HIGH" "opus@ULTRA" "opus@high " "/li
     "$("$GL" record model/fmt 1 readme-writer PASS 0 hm1 "$bad_model" >/dev/null 2>&1; echo $?)" "2"
 done
 
-# Ledger root precedence and read-only legacy ~/.claude/gate-ledger fallback.
+# Ledger root precedence, legacy ~/.claude/gate-ledger fallback, reset, and symlink dedup.
 p_home="$TMP/p-home"
 p_xdg="$TMP/p-xdg"
 p_dth="$TMP/p-dth"
 p_root="$TMP/p-root"
 mkdir -p "$p_home/.claude/gate-ledger" "$p_xdg" "$p_dth" "$p_root"
 unenv() { env -u GATE_LEDGER_ROOT -u DEV_TEAM_HOME -u XDG_CONFIG_HOME "$@"; }
-record_all_five() {
-  local g
-  for g in pr-reviewer code-health oss-reviewer security-review readme-writer; do
-    "$@" "$GL" record "$REPO_ARG" "$ID_ARG" "$g" PASS 0 "$HEAD_ARG" sonnet >/dev/null
-  done
-}
 
 # Seed legacy ledger and history directly via GATE_LEDGER_ROOT.
-REPO_ARG="leg/repo" ID_ARG="1" HEAD_ARG="hl1" record_all_five env GATE_LEDGER_ROOT="$p_home/.claude/gate-ledger"
+GATE_LEDGER_ROOT="$p_home/.claude/gate-ledger" record_five_gates leg/repo 1 hl1
 check "default record writes under ~/.config/dev-team/gate-ledger" \
   "$(unenv HOME="$p_home" "$GL" record def/repo 1 pr-reviewer PASS 0 hd1 sonnet >/dev/null && test -f "$p_home/.config/dev-team/gate-ledger/def__repo/1.json" && echo yes || echo no)" "yes"
 check "XDG_CONFIG_HOME overrides default ledger root on record" \
   "$(unenv HOME="$p_home" XDG_CONFIG_HOME="$p_xdg" "$GL" record xdg/repo 1 pr-reviewer PASS 0 hx1 sonnet >/dev/null && test -f "$p_xdg/dev-team/gate-ledger/xdg__repo/1.json" && echo yes || echo no)" "yes"
+check "empty XDG_CONFIG_HOME writes under ~/.config/dev-team/gate-ledger" \
+  "$(unenv HOME="$p_home" XDG_CONFIG_HOME="" "$GL" record xempty/repo 1 pr-reviewer PASS 0 hxe1 sonnet >/dev/null && test -f "$p_home/.config/dev-team/gate-ledger/xempty__repo/1.json" && echo yes || echo no)" "yes"
 check "DEV_TEAM_HOME overrides XDG_CONFIG_HOME on record" \
   "$(unenv HOME="$p_home" XDG_CONFIG_HOME="$p_xdg" DEV_TEAM_HOME="$p_dth" "$GL" record dth/repo 1 pr-reviewer PASS 0 ht1 sonnet >/dev/null && test -f "$p_dth/gate-ledger/dth__repo/1.json" && echo yes || echo no)" "yes"
 check "GATE_LEDGER_ROOT overrides DEV_TEAM_HOME on record" \
@@ -254,21 +250,53 @@ check "stats combines canonical and legacy histories" \
 check "stats without repo-key combines canonical and legacy histories" \
   "$(unenv HOME="$p_home" "$GL" stats | grep -cE '^(def/repo|leg/repo)	')" "3"
 
-# Canonical entry shadows legacy even when canonical is stale/failing; reset leaves legacy intact.
+# Canonical record writes without mutating legacy; reset clears both so legacy PASS cannot resurface.
 unenv HOME="$p_home" "$GL" record leg/repo 1 pr-reviewer FAIL 1 hstale opus >/dev/null
+check "record writes canonical ledger without mutating legacy ledger" \
+  "$(jq -r .head "$p_home/.config/dev-team/gate-ledger/leg__repo/1.json")|$(jq -r .head "$p_home/.claude/gate-ledger/leg__repo/1.json")" "hstale|hl1"
 check "canonical ledger shadows legacy ledger on check" \
   "$(unenv HOME="$p_home" "$GL" check leg/repo 1 hl1 --repo-dir "$TMP" 2>&1 | grep -c 'ledger head hstale')" "1"
 check "canonical ledger shadows legacy ledger on show" \
   "$(unenv HOME="$p_home" "$GL" show leg/repo 1 | jq -r .head)" "hstale"
 unenv HOME="$p_home" "$GL" reset leg/repo 1 >/dev/null
-check "reset removes canonical ledger and leaves legacy ledger intact" \
-  "$(test ! -e "$p_home/.config/dev-team/gate-ledger/leg__repo/1.json" && test -f "$p_home/.claude/gate-ledger/leg__repo/1.json" && echo yes || echo no)" "yes"
+check "reset removes both canonical and shadowed legacy ledgers" \
+  "$(test ! -e "$p_home/.config/dev-team/gate-ledger/leg__repo/1.json" && test ! -e "$p_home/.claude/gate-ledger/leg__repo/1.json" && echo yes || echo no)" "yes"
+check "check fails after reset of shadowed legacy PASS" \
+  "$(unenv HOME="$p_home" "$GL" check leg/repo 1 hl1 --repo-dir "$TMP" >/dev/null 2>&1; echo $?)" "1"
+check "reset preserves legacy and canonical history for stats" \
+  "$(unenv HOME="$p_home" "$GL" stats leg/repo | grep -c "$(tab leg/repo 1 2 6 1)")" "1"
 
 p_only_legacy="$TMP/p-only-legacy"
 mkdir -p "$p_only_legacy/.claude/gate-ledger"
-REPO_ARG="only/leg" ID_ARG="1" HEAD_ARG="hol1" record_all_five env GATE_LEDGER_ROOT="$p_only_legacy/.claude/gate-ledger"
+GATE_LEDGER_ROOT="$p_only_legacy/.claude/gate-ledger" record_five_gates only/leg 1 hol1
 check "stats reads legacy when canonical root dir does not exist yet" \
   "$(unenv HOME="$p_only_legacy" "$GL" stats | grep -c "$(tab only/leg 1 1 5 0)")" "1"
+unenv HOME="$p_only_legacy" DEV_TEAM_HOME="$p_dth" "$GL" reset only/leg 1 >/dev/null
+check "DEV_TEAM_HOME reset leaves legacy ledger untouched" \
+  "$(test -f "$p_only_legacy/.claude/gate-ledger/only__leg/1.json" && echo yes || echo no)" "yes"
+unenv HOME="$p_only_legacy" "$GL" reset only/leg 1 >/dev/null
+check "reset removes legacy-only ledger so check fails" \
+  "$(test ! -e "$p_only_legacy/.claude/gate-ledger/only__leg/1.json" && unenv HOME="$p_only_legacy" "$GL" check only/leg 1 hol1 --repo-dir "$TMP" >/dev/null 2>&1; echo $?)" "1"
+check "reset on legacy-only ledger preserves history for stats" \
+  "$(unenv HOME="$p_only_legacy" "$GL" stats only/leg | grep -c "$(tab only/leg 1 1 5 0)")" "1"
+
+# Symlinked ~/.config/dev-team or gate-ledger pointing at ~/.claude must not double-count stats.
+for sym_case in dir ledger; do
+  s_home="$TMP/sym-$sym_case"
+  mkdir -p "$s_home/.claude/gate-ledger"
+  if [[ "$sym_case" == dir ]]; then
+    mkdir -p "$s_home/.config"
+    ln -s "$s_home/.claude" "$s_home/.config/dev-team"
+  else
+    mkdir -p "$s_home/.config/dev-team"
+    ln -s "$s_home/.claude/gate-ledger" "$s_home/.config/dev-team/gate-ledger"
+  fi
+  GATE_LEDGER_ROOT="$s_home/.claude/gate-ledger" record_five_gates sym/repo 1 hs1
+  check "stats deduplicates symlinked $sym_case (all)" \
+    "$(unenv HOME="$s_home" "$GL" stats | grep -c "$(tab sym/repo 1 1 5 0)")" "1"
+  check "stats deduplicates symlinked $sym_case (repo)" \
+    "$(unenv HOME="$s_home" "$GL" stats sym/repo | grep -c "$(tab sym/repo 1 1 5 0)")" "1"
+done
 
 echo "$pass passed, $fail failed"
 (( fail == 0 ))

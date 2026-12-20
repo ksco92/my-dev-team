@@ -1260,56 +1260,28 @@ await test("run_agent (pi) resolves user DEV_PROCESS.md floor with DEV_TEAM_HOME
   writeProcess(path.join(uNomodelsHome, ".config", "dev-team"), noModels);
   writeProcess(path.join(uNomodelsHome, ".claude"), claudeFloor);
 
-  await withStubEnv("PI", "stub-pi-generic-floor", { PI_STUB_STDOUT: prPass, PI_STUB_EXIT: "0" }, async () => {
-    // ~/.config/dev-team/ (claude) overrides legacy ~/.claude/ (pi).
-    await withUserEnv({ HOME: uHome, XDG_CONFIG_HOME: undefined, DEV_TEAM_HOME: undefined }, async () => {
-      const res = await callAgent(
-        { agent: "pr-reviewer", backend: "pi", model: "neon", effort: "high", prompt: "Review" },
-        undefined,
-        piExplicitRepo,
-      );
-      assert.equal(res.details.authoritative, false);
-    });
-
-    // XDG_CONFIG_HOME (pi neon/high) overrides ~/.config/dev-team/ (claude).
-    await withUserEnv({ HOME: uHome, XDG_CONFIG_HOME: uXdg, DEV_TEAM_HOME: undefined }, async () => {
-      const ok = await callAgent(
-        { agent: "pr-reviewer", backend: "pi", model: "neon", effort: "high", prompt: "Review" },
-        undefined,
-        piExplicitRepo,
-      );
-      assert.equal(ok.details.authoritative, true);
-    });
-
-    // DEV_TEAM_HOME (claude) overrides XDG_CONFIG_HOME (pi).
-    await withUserEnv({ HOME: uHome, XDG_CONFIG_HOME: uXdg, DEV_TEAM_HOME: uDth }, async () => {
-      const blocked = await callAgent(
-        { agent: "pr-reviewer", backend: "pi", model: "neon", effort: "high", prompt: "Review" },
-        undefined,
-        piExplicitRepo,
-      );
-      assert.equal(blocked.details.authoritative, false);
-    });
-
-    // Empty DEV_TEAM_HOME isolates from legacy ~/.claude/ (claude floor).
-    await withUserEnv({ HOME: uNomodelsHome, XDG_CONFIG_HOME: undefined, DEV_TEAM_HOME: uDthEmpty }, async () => {
-      const isolated = await callAgent(
-        { agent: "pr-reviewer", backend: "pi", model: "neon", effort: "high", prompt: "Review" },
-        undefined,
-        piExplicitRepo,
-      );
-      assert.equal(isolated.details.authoritative, true);
-    });
-
+  const cases = [
+    { label: "default ~/.config/dev-team/ (claude) overrides legacy ~/.claude/ (pi)", env: { HOME: uHome, XDG_CONFIG_HOME: undefined, DEV_TEAM_HOME: undefined }, expected: false },
+    { label: "XDG_CONFIG_HOME (pi neon/high) overrides ~/.config/dev-team/ (claude)", env: { HOME: uHome, XDG_CONFIG_HOME: uXdg, DEV_TEAM_HOME: undefined }, expected: true },
+    { label: "empty XDG_CONFIG_HOME falls back to ~/.config/dev-team/ (claude)", env: { HOME: uHome, XDG_CONFIG_HOME: "", DEV_TEAM_HOME: undefined }, expected: false },
+    { label: "DEV_TEAM_HOME (claude) overrides XDG_CONFIG_HOME (pi)", env: { HOME: uHome, XDG_CONFIG_HOME: uXdg, DEV_TEAM_HOME: uDth }, expected: false },
+    { label: "empty DEV_TEAM_HOME falls back to ~/.config/dev-team/ (claude)", env: { HOME: uHome, XDG_CONFIG_HOME: undefined, DEV_TEAM_HOME: "" }, expected: false },
+    // DEV_TEAM_HOME pointing at an empty directory isolates from legacy ~/.claude/ (claude floor).
+    { label: "DEV_TEAM_HOME pointing at an empty directory isolates from legacy ~/.claude/", env: { HOME: uNomodelsHome, XDG_CONFIG_HOME: undefined, DEV_TEAM_HOME: uDthEmpty }, expected: true },
     // Generic file without ## Models still falls back to legacy ~/.claude/ ## Models floor.
-    await withUserEnv({ HOME: uNomodelsHome, XDG_CONFIG_HOME: undefined, DEV_TEAM_HOME: undefined }, async () => {
-      const fallback = await callAgent(
-        { agent: "pr-reviewer", backend: "pi", model: "neon", effort: "high", prompt: "Review" },
-        undefined,
-        piExplicitRepo,
-      );
-      assert.equal(fallback.details.authoritative, false);
-    });
+    { label: "generic file without ## Models falls back to legacy ~/.claude/", env: { HOME: uNomodelsHome, XDG_CONFIG_HOME: undefined, DEV_TEAM_HOME: undefined }, expected: false },
+  ];
+  await withStubEnv("PI", "stub-pi-generic-floor", { PI_STUB_STDOUT: prPass, PI_STUB_EXIT: "0" }, async () => {
+    for (const c of cases) {
+      await withUserEnv(c.env, async () => {
+        const res = await callAgent(
+          { agent: "pr-reviewer", backend: "pi", model: "neon", effort: "high", prompt: "Review" },
+          undefined,
+          piExplicitRepo,
+        );
+        assert.equal(res.details.authoritative, c.expected, c.label);
+      });
+    }
   });
 });
 

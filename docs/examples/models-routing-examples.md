@@ -1,8 +1,10 @@
 # Model Routing Examples
 
 Ready-to-copy `## Models` sections for `DEV_PROCESS.md` (either at the repository root or in
-`~/.claude/DEV_PROCESS.md`). Each subsection matches the active harness name case-insensitively and
-follows the contract in `plugins/dev-team/context/dev-process-contract.md`.
+`${DEV_TEAM_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/dev-team}/DEV_PROCESS.md`, defaulting to
+`~/.config/dev-team/DEV_PROCESS.md` with legacy `~/.claude/DEV_PROCESS.md` fallback). Each
+subsection matches the active harness name case-insensitively and follows the contract in
+`plugins/dev-team/context/dev-process-contract.md`.
 
 By default, every row stays inside the active harness. Set `Backend` only when you explicitly want
 cross-harness delegation.

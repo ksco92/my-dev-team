@@ -542,8 +542,9 @@ check "model empty cell exits 1" "$?" "1"
 check "model empty cell message" "$err" "dev-process: empty model for harness 'custom_h-2' role 'blank' in $models_repo/DEV_PROCESS.md"
 
 nomodels_plugin="$TMP/nomodels-plugin"
-mkdir -p "$nomodels_plugin/bin" "$nomodels_plugin/context"
+mkdir -p "$nomodels_plugin/bin" "$nomodels_plugin/context" "$nomodels_plugin/hooks"
 cp "$DP" "$nomodels_plugin/bin/dev-process"
+cp "$PLUGIN/hooks/_config-home.sh" "$nomodels_plugin/hooks/_config-home.sh"
 chmod +x "$nomodels_plugin/bin/dev-process"
 printf -- '---\ntracker: none\n---\n\n## Tracker: none\n' >"$nomodels_plugin/context/dev-process.default.md"
 err="$(HOME="$empty_home" "$nomodels_plugin/bin/dev-process" models-path --repo "$bare" 2>&1 >/dev/null)"
@@ -733,71 +734,21 @@ check "the default's Merge row does not claim the hook checks CI" \
   "$(grep '^| Merge |' "$DEFAULT" | grep -cF 'refuses it otherwise')" "0"
 
 # Generic global config path precedence: DEV_TEAM_HOME, else XDG_CONFIG_HOME/dev-team, else ~/.config/dev-team, then legacy ~/.claude/.
+write_proc() {
+  local dir="$1" tracker="$2" harness="$3" model="$4" effort="$5" backend="${6:-}"
+  mkdir -p "$dir"
+  printf -- '---\ntracker: %s\n---\n\n## Tracker: %s\n\n## Models\n\n### %s\n\n| Role | Model | Effort | Backend |\n| --- | --- | --- | --- |\n| low | %s | %s | %s |\n' \
+    "$tracker" "$tracker" "$harness" "$model" "$effort" "$backend" >"$dir/DEV_PROCESS.md"
+}
 gen_home="$TMP/gen-home"
 gen_xdg="$TMP/gen-xdg"
 gen_dth="$TMP/gen-dth"
 gen_dth_empty="$TMP/gen-dth-empty"
-mkdir -p "$gen_home/.config/dev-team" "$gen_home/.claude" "$gen_xdg/dev-team" "$gen_dth" "$gen_dth_empty"
-cat >"$gen_home/.claude/DEV_PROCESS.md" <<'MD'
----
-tracker: legacy
----
-
-## Tracker: legacy
-
-## Models
-
-### legacy-h
-
-| Role | Model | Effort | Backend |
-| --- | --- | --- | --- |
-| low | legacy-m | low | |
-MD
-cat >"$gen_home/.config/dev-team/DEV_PROCESS.md" <<'MD'
----
-tracker: xdg-default
----
-
-## Tracker: xdg-default
-
-## Models
-
-### xdg-def-h
-
-| Role | Model | Effort | Backend |
-| --- | --- | --- | --- |
-| low | xdg-def-m | medium | |
-MD
-cat >"$gen_xdg/dev-team/DEV_PROCESS.md" <<'MD'
----
-tracker: xdg-custom
----
-
-## Tracker: xdg-custom
-
-## Models
-
-### xdg-cust-h
-
-| Role | Model | Effort | Backend |
-| --- | --- | --- | --- |
-| low | xdg-cust-m | high | |
-MD
-cat >"$gen_dth/DEV_PROCESS.md" <<'MD'
----
-tracker: dth
----
-
-## Tracker: dth
-
-## Models
-
-### dth-h
-
-| Role | Model | Effort | Backend |
-| --- | --- | --- | --- |
-| low | dth-m | | pi |
-MD
+mkdir -p "$gen_dth_empty"
+write_proc "$gen_home/.claude" legacy legacy-h legacy-m low
+write_proc "$gen_home/.config/dev-team" xdg-default xdg-def-h xdg-def-m medium
+write_proc "$gen_xdg/dev-team" xdg-custom xdg-cust-h xdg-cust-m high
+write_proc "$gen_dth" dth dth-h dth-m "" pi
 
 check "default ~/.config/dev-team/ wins over legacy ~/.claude/" \
   "$(HOME="$gen_home" "$DP" path --repo "$bare")" "$gen_home/.config/dev-team/DEV_PROCESS.md"
@@ -824,8 +775,8 @@ check "empty XDG_CONFIG_HOME falls back to ~/.config/dev-team/" \
 check "DEV_TEAM_HOME overrides XDG_CONFIG_HOME and legacy ~/.claude/" \
   "$(HOME="$gen_home" XDG_CONFIG_HOME="$gen_xdg" DEV_TEAM_HOME="$gen_dth" "$DP" path --repo "$bare")" "$gen_dth/DEV_PROCESS.md"
 check "DEV_TEAM_HOME supplies get, show, models-path, models, and model" \
-  "$(HOME="$gen_home" DEV_TEAM_HOME="$gen_dth" "$DP" get tracker --repo "$bare")|$(HOME="$gen_home" DEV_TEAM_HOME="$gen_dth" "$DP" models-path --repo "$bare")|$(HOME="$gen_home" DEV_TEAM_HOME="$gen_dth" "$DP" model dth-h low --repo "$bare" | tr '\n' ',')" \
-  "dth|$gen_dth/DEV_PROCESS.md|model=dth-m,effort=,backend=pi,"
+  "$(HOME="$gen_home" DEV_TEAM_HOME="$gen_dth" "$DP" get tracker --repo "$bare")|$(HOME="$gen_home" DEV_TEAM_HOME="$gen_dth" "$DP" show tracker --repo "$bare")|$(HOME="$gen_home" DEV_TEAM_HOME="$gen_dth" "$DP" models-path --repo "$bare")|$(HOME="$gen_home" DEV_TEAM_HOME="$gen_dth" "$DP" models --harness dth-h --repo "$bare" | head -1)|$(HOME="$gen_home" DEV_TEAM_HOME="$gen_dth" "$DP" model dth-h low --repo "$bare" | tr '\n' ',')" \
+  "dth|## Tracker: dth|$gen_dth/DEV_PROCESS.md|### dth-h|model=dth-m,effort=,backend=pi,"
 check "DEV_TEAM_HOME isolates path from legacy ~/.claude/" \
   "$(HOME="$gen_home" XDG_CONFIG_HOME="$gen_xdg" DEV_TEAM_HOME="$gen_dth_empty" "$DP" path --repo "$bare")" "$DEFAULT"
 check "DEV_TEAM_HOME isolates models-path from legacy ~/.claude/" \

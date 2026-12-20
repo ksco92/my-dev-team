@@ -45,12 +45,20 @@ chmod +x "$TMP/bin/gh"
 # Prints "<exit> <permissionDecisionReason>".
 run() {
   local hook="$1" cmd="$2" cwd="$3" out rc
+  shift 3
   out="$(jq -n --arg c "$cmd" --arg d "$cwd" '{tool_input: {command: $c}, cwd: $d}' \
-    | PATH="$TMP/bin:$PATH" bash "$PLUGIN/hooks/$hook" 2>/dev/null)"
+    | env "$@" PATH="$TMP/bin:$PATH" bash "$PLUGIN/hooks/$hook" 2>/dev/null)"
   rc=$?
   printf '%s %s' "$rc" "$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out" 2>/dev/null)"
 }
 gate() { run merge-gate.sh "$@"; }
+record_five() {
+  local repo="$1" id="$2" head="$3" g
+  shift 3
+  for g in pr-reviewer code-health oss-reviewer security-review readme-writer; do
+    "$@" "$LEDGER" record "$repo" "$id" "$g" PASS 0 "$head" sonnet >/dev/null
+  done
+}
 
 git_t() { git -C "$1" -c user.name=t -c user.email=t@t "${@:2}"; }
 for repo in "$on_main" "$on_feature"; do
@@ -148,9 +156,7 @@ check "'git merge -' on main without a ledger is denied" "${out%% *}" "2"
 check "'git merge -' is gated on the previous branch" "$(grep -c 'review gates not proven for feature/x' <<<"$out")" "1"
 repo_key="$(git -C "$on_main" rev-parse --show-toplevel)"
 branch_head="$(git -C "$on_main" rev-parse feature/x)"
-for g in pr-reviewer code-health oss-reviewer security-review readme-writer; do
-  "$LEDGER" record "$repo_key" feature/x "$g" PASS 0 "$branch_head" sonnet >/dev/null
-done
+record_five "$repo_key" feature/x "$branch_head"
 for prefix in git "${option_forms[@]}"; do
   check "'$prefix merge feature/x' on main with five PASS at the head is allowed" "$(gate "$prefix merge feature/x" "$on_main")" "0 "
 done
@@ -376,9 +382,7 @@ check "gh pr merge without a PR number is denied at the PR number" "$(gate 'gh p
   "2 merge-gate: could not determine the PR number from 'gh pr merge --repo o/r --squash'; pass an explicit PR number."
 out="$(gate 'gh pr merge 1 --repo o/r' "$TMP")"
 check "gh pr merge --repo without a ledger is denied" "${out%% *}" "2"
-for g in pr-reviewer code-health oss-reviewer security-review readme-writer; do
-  "$LEDGER" record o/r 1 "$g" PASS 0 "$STUB_HEAD" sonnet >/dev/null
-done
+record_five o/r 1 "$STUB_HEAD"
 check "gh pr merge --repo with five PASS and green checks is allowed" "$(gate 'gh pr merge 1 --repo o/r' "$TMP")" "0 "
 
 # Cross-repo and unmerged-PR DEV_PROCESS.md weakening must not bypass gates.
@@ -433,22 +437,7 @@ done
 check "a commit without one is allowed" "$(run attribution-guard.sh 'git commit -m "Fix it"' "$on_main")" "0 "
 
 # Ledger and .bypass path precedence with GATE_LEDGER_ROOT unset.
-run_env() {
-  local cmd="$1" cwd="$2" out rc
-  shift 2
-  out="$(jq -n --arg c "$cmd" --arg d "$cwd" '{tool_input: {command: $c}, cwd: $d}' \
-    | env -u GATE_LEDGER_ROOT -u DEV_TEAM_HOME -u XDG_CONFIG_HOME "$@" PATH="$TMP/bin:$PATH" bash "$PLUGIN/hooks/merge-gate.sh" 2>/dev/null)"
-  rc=$?
-  printf '%s %s' "$rc" "$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out" 2>/dev/null)"
-}
-record_five() {
-  local repo="$1" id="$2" head="$3"
-  shift 3
-  local g
-  for g in pr-reviewer code-health oss-reviewer security-review readme-writer; do
-    "$@" "$LEDGER" record "$repo" "$id" "$g" PASS 0 "$head" sonnet >/dev/null
-  done
-}
+run_env() { local cmd="$1" cwd="$2"; shift 2; run merge-gate.sh "$cmd" "$cwd" -u GATE_LEDGER_ROOT -u DEV_TEAM_HOME -u XDG_CONFIG_HOME "$@"; }
 mg_home="$TMP/mg-home"
 mg_xdg="$TMP/mg-xdg"
 mg_dth="$TMP/mg-dth"
@@ -482,6 +471,8 @@ check "merge-gate denies without any bypass or ledger" \
 touch "$mg_home/.claude/gate-ledger/.bypass"
 check "legacy ~/.claude/gate-ledger/.bypass allows when overrides unset" \
   "$(run_env 'gh pr merge 99 --repo o/none' "$TMP" HOME="$mg_home")" "0 "
+check "empty DEV_TEAM_HOME allows legacy .bypass" \
+  "$(run_env 'gh pr merge 99 --repo o/none' "$TMP" HOME="$mg_home" DEV_TEAM_HOME="")" "0 "
 check "DEV_TEAM_HOME ignores legacy .bypass" \
   "$(run_env 'gh pr merge 99 --repo o/none' "$TMP" HOME="$mg_home" DEV_TEAM_HOME="$mg_dth" | cut -d' ' -f1)" "2"
 check "GATE_LEDGER_ROOT ignores legacy .bypass" \
@@ -491,6 +482,8 @@ rm "$mg_home/.claude/gate-ledger/.bypass"
 touch "$mg_home/.config/dev-team/gate-ledger/.bypass"
 check "default ~/.config/dev-team/gate-ledger/.bypass allows" \
   "$(run_env 'gh pr merge 99 --repo o/none' "$TMP" HOME="$mg_home")" "0 "
+check "empty XDG_CONFIG_HOME falls back to default ~/.config/dev-team .bypass" \
+  "$(run_env 'gh pr merge 99 --repo o/none' "$TMP" HOME="$mg_home" XDG_CONFIG_HOME="")" "0 "
 check "XDG_CONFIG_HOME ignores default ~/.config/dev-team .bypass" \
   "$(run_env 'gh pr merge 99 --repo o/none' "$TMP" HOME="$mg_home" XDG_CONFIG_HOME="$mg_xdg" | cut -d' ' -f1)" "2"
 rm "$mg_home/.config/dev-team/gate-ledger/.bypass"
