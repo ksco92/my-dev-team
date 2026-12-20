@@ -941,7 +941,6 @@ await test("run_agent (pi) fails closed on mismatched model, effort, backend, ro
     assert.equal(secWithStd.details.authoritative, false);
     assert.ok(secWithStd.content[0].text.startsWith("[SELF-CHECK ONLY - NON-AUTHORITATIVE:"));
 
-    // Ambient CLAUDE_PROJECT_DIR pointing to an authoritative repo must not override session cwd.
     process.env.PI_STUB_STDOUT = prPass;
     const prevProjDir = process.env.CLAUDE_PROJECT_DIR;
     process.env.CLAUDE_PROJECT_DIR = piExplicitRepo;
