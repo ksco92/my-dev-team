@@ -821,6 +821,136 @@ check "DOC003 detects license mismatch in root .codex-plugin/plugin.json" "$(gre
 check "DOC005 detects version drift in root .codex-plugin/plugin.json" "$(grep -c '\[DOC005\] (HIGH)' <<<"$root_codex_out")" "1"
 check "DOC006 detects description drift in root .codex-plugin/plugin.json" "$(grep -c '\[DOC006\] (HIGH)' <<<"$root_codex_out")" "1"
 
+# .dev-team/public-surface-deny.txt precedence and dual self-exclusion
+deny_repo="$TMP/deny-precedence"
+mkdir -p "$deny_repo/.dev-team" "$deny_repo/.claude" "$deny_repo/src"
+git_clean "$deny_repo" init -q -b main
+cp "$ext_repo/LICENSE" "$deny_repo/LICENSE"
+cat >"$deny_repo/README.md" <<'MD'
+# Deny Demo
+
+Clean intro.
+MD
+cat >"$deny_repo/.dev-team/public-surface-deny.txt" <<'DENY'
+DevTeamOnly
+DENY
+cat >"$deny_repo/src/sample.py" <<'PY'
+"""Sample."""
+
+ONE = "DevTeamOnly"
+TWO = "LegacyOnly"
+PY
+git_clean "$deny_repo" add -A
+git_clean "$deny_repo" commit -q -m "dev-team denylist"
+deny_dt_out="$("$SCAN" --scope=full --repo "$deny_repo" 2>&1)"
+check "AI010 loads .dev-team/public-surface-deny.txt" "$(grep -c '\[AI010\] (CRITICAL)' <<<"$deny_dt_out")" "1"
+check "AI010 skips .dev-team/public-surface-deny.txt self file" \
+  "$(grep -c 'public-surface-deny\.txt:' <<<"$deny_dt_out")" "0"
+
+# Add legacy denylist referencing the active term to verify precedence and dual self-exclusion
+cat >"$deny_repo/.claude/public-surface-deny.txt" <<'DENY'
+LegacyOnly
+DevTeamOnly
+DENY
+git_clean "$deny_repo" add .claude/public-surface-deny.txt
+git_clean "$deny_repo" commit -q -m "both denylists"
+deny_both_out="$("$SCAN" --scope=full --repo "$deny_repo" 2>&1)"
+check "AI010 prefers .dev-team/ over .claude/ when both exist" \
+  "$(grep -c "denylist term 'DevTeamOnly'" <<<"$deny_both_out")" "1"
+check "AI010 ignores legacy term when .dev-team/ denylist exists" \
+  "$(grep -c "denylist term 'LegacyOnly'" <<<"$deny_both_out")" "0"
+check "AI010 excludes both denylist paths from self-matching" \
+  "$(grep -c 'public-surface-deny\.txt:' <<<"$deny_both_out")" "0"
+
+printf '# empty active denylist\n' >"$deny_repo/.dev-team/public-surface-deny.txt"
+git_clean "$deny_repo" add .dev-team/public-surface-deny.txt
+git_clean "$deny_repo" commit -q -m "empty dev-team denylist"
+deny_empty_out="$("$SCAN" --scope=full --repo "$deny_repo" 2>&1)"
+check "empty .dev-team/ denylist overrides legacy .claude/ denylist" \
+  "$(grep -c '\[AI010\]' <<<"$deny_empty_out")" "0"
+
+# Extensionless shebang detection and negative cases
+shebang_repo="$TMP/shebang"
+mkdir -p "$shebang_repo/bin" "$shebang_repo/tests"
+git_clean "$shebang_repo" init -q -b main
+cp "$ext_repo/LICENSE" "$shebang_repo/LICENSE"
+cat >"$shebang_repo/README.md" <<'MD'
+# Shebang Demo
+
+Clean intro.
+MD
+cat >"$shebang_repo/bin/py_env" <<'PY'
+#!/usr/bin/env python3
+"""Python CLI."""
+
+HOME_DIR = "/Users/alice/work"
+# See [`crate::foo`]
+PY
+cat >"$shebang_repo/bin/py_split" <<'PY'
+#!/usr/bin/env -S python3 -u
+# TODO: split flag
+PY
+cat >"$shebang_repo/bin/py_unset" <<'PY'
+#!/usr/bin/env -u PYTHONPATH python3
+# TODO: unset flag
+PY
+cat >"$shebang_repo/bin/py_dd" <<'PY'
+#!/usr/bin/env -- python3
+# TODO: double dash
+PY
+cat >"$shebang_repo/bin/py_direct" <<'PY'
+#!/usr/bin/python3.12
+# TODO: direct versioned python
+PY
+cat >"$shebang_repo/tests/py_test_script" <<'PY'
+#!/usr/bin/env python3
+
+
+def test_dup() -> None:
+    assert True
+
+
+def test_dup() -> None:
+    assert True
+PY
+cat >"$shebang_repo/bin/sh_env" <<'SH'
+#!/usr/bin/env bash
+# TODO: bash crumb
+HOME_DIR="/Users/alice/sh"
+# See [`crate::not_python`]
+SH
+cat >"$shebang_repo/bin/sh_direct" <<'SH'
+#!/bin/sh
+# TODO: sh crumb
+SH
+cat >"$shebang_repo/bin/zsh_env" <<'SH'
+#!/usr/bin/env zsh
+# TODO: zsh crumb
+SH
+for non_script in NOTICE Makefile Dockerfile PLAIN; do
+  printf '# TODO: ignored\n/Users/alice/ignored\n' >"$shebang_repo/$non_script"
+done
+printf '#!/usr/bin/env python3\n# TODO: ignored suffix\n' >"$shebang_repo/bin/notes.txt"
+printf '#!/usr/bin/env ruby\n# TODO: ignored interpreter\n' >"$shebang_repo/bin/ruby_tool"
+printf '#!\n# TODO: empty shebang\n' >"$shebang_repo/bin/empty_shebang"
+printf '#!/usr/bin/env -S\n# TODO: env flag only\n' >"$shebang_repo/bin/env_only"
+printf '#!/usr/bin/env -S foo python3\n# TODO: non-python cmd\n' >"$shebang_repo/bin/bad_env"
+git_clean "$shebang_repo" add -A
+git_clean "$shebang_repo" commit -q -m "shebang cases"
+shebang_out="$("$SCAN" --scope=full --repo "$shebang_repo" 2>&1)"
+check "shebang python scripts trigger AI007 and CH004" \
+  "$(grep -cE '^bin/py_env:.*\[(AI007|CH004)\]' <<<"$shebang_out")" "2"
+check "shebang python variants (-S, -u, --, python3.12) trigger AI002" \
+  "$(grep -cE '^bin/py_(split|unset|dd|direct):.*\[AI002\]' <<<"$shebang_out")" "4"
+check "extensionless python test script triggers CH006" \
+  "$(grep -c '^tests/py_test_script:.*\[CH006\] (HIGH)' <<<"$shebang_out")" "1"
+check "shebang shell scripts trigger AI002 and AI007 without Python CH004" \
+  "$(grep -cE '^bin/(sh_env|sh_direct|zsh_env):.*\[(AI002|AI007)\]' <<<"$shebang_out")" "4"
+check "shebang shell script does not trigger Python CH004" \
+  "$(grep -c '^bin/sh_env:.*\[CH004\]' <<<"$shebang_out")" "0"
+check "non-script extensionless, suffixed, and unrecognized shebang files stay skipped" \
+  "$(grep -cE '^(NOTICE|Makefile|Dockerfile|PLAIN|bin/(notes\.txt|ruby_tool|empty_shebang|env_only|bad_env)):' <<<"$shebang_out")" "0"
+
 # Invalid repo exits 2
 "$SCAN" --repo "$TMP/missing" >/dev/null 2>&1
 check "missing repo exits 2" "$?" "2"

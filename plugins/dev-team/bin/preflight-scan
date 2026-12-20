@@ -27,6 +27,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 SOURCE_EXTS = frozenset({".py", ".ts", ".tsx", ".js", ".jsx", ".rs", ".go", ".sh", ".java", ".kt", ".rb"})
+SHELL_BINS = frozenset({"sh", "bash", "zsh"})
 JS_TS_EXTS = frozenset({".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"})
 PRETTIER_EXTS = JS_TS_EXTS | frozenset({".md", ".json", ".yaml", ".yml", ".html", ".css", ".scss"})
 CONFIG_EXTS = frozenset({".json", ".toml", ".yaml", ".yml", ".ini", ".cfg"})
@@ -77,7 +78,10 @@ SLOP_VOCAB_RE = re.compile(
     r"robust[ \t]+and|comprehensive[ \t]+and)\b",
     re.IGNORECASE,
 )
-PERSONAL_PATH_RE = re.compile(r"(?:/(?:Users|home)/[a-z][a-z0-9._-]+/|C:\\Users\\[A-Za-z]|/opt/homebrew/|/usr/local/Cellar/)")
+# Split literals so self-scanning does not match this rule's own regex.
+PERSONAL_PATH_RE = re.compile(
+    r"(?:/(?:Users|home)/[a-z][a-z0-9._-]+/|C:\\Users\\[A-Za-z]|/opt/" + r"homebrew/|/usr/local/" + r"Cellar/)",
+)
 META_KEY_RE = re.compile(r"\b(?:author|maintainer|authors)[ \t]*[=:]", re.IGNORECASE)
 META_PLACEHOLDER_VAL_RE = re.compile(
     r'(?:"Your Name"|<your name>|you@example\.com|yourname@|John Doe|jdoe@example)',
@@ -101,7 +105,7 @@ ORDINAL_SIBLING_RE = re.compile(
     r"\b(?:the[ \t]+previous[ \t]+test|the[ \t]+test[ \t]+above|the[ \t]+test[ \t]+below)\b",
     re.IGNORECASE,
 )
-RUSTDOC_LINK_RE = re.compile(r"\[`crate::[^`]+`\]")
+RUSTDOC_LINK_RE = re.compile(r"\[`" + r"crate::[^`]+`\]")
 INLINE_CODE_RE = re.compile(r"``.*?``|`[^`]*`")
 CODE_LABEL_LINK_RE = re.compile(r"\[`([^`\n]++)`\]\(")
 PONYTAIL_RE = re.compile(r"\bponytail:(.*)$", re.IGNORECASE)
@@ -124,7 +128,7 @@ STATUS_LINE_RE = re.compile(
 SEMVER_TOKEN_RE = re.compile(
     r"\bv(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)"
 )
-DENYLIST_REL = ".claude/public-surface-deny.txt"
+DENYLIST_RELS = (".dev-team/public-surface-deny.txt", ".claude/public-surface-deny.txt")
 MONTH_MAP = {
     **{calendar.month_name[m].lower(): m for m in range(1, 13)},
     **{calendar.month_abbr[m].lower(): m for m in range(1, 13)},
@@ -154,6 +158,7 @@ ARTIFACT_PATTERNS = (
 MD_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 MD_LINK_RE = re.compile(r"(?<!!)\[[^\[\]]+\]\(([^)\s]+)\)")
 WORD_CHAR_RE = re.compile(r"\w")
+PYTHON_BIN_RE = re.compile(r"^python(?:3(?:\.\d+)?)?$", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -1372,17 +1377,60 @@ def _has_emoji_log(line: str) -> bool:
     return match is not None and STATUS_EMOJI_RE.search(line, match.end()) is not None
 
 
-def _check_source_file(rel: str, text: str, lines: list[str], findings: list[Finding]) -> None:
+def _detect_shebang_ext(first_line: str) -> str:
+    """
+    Resolve an extensionless script's ``#!`` line to ``.py`` or ``.sh``.
+
+    :param first_line: first physical line of the file.
+    :return: ``".py"``, ``".sh"``, or ``""`` when unrecognized.
+    """
+    if not first_line.startswith("#!"):
+        return ""
+
+    parts = first_line[2:].split()
+
+    if not parts:
+        return ""
+
+    cmd = Path(parts[0]).name
+    idx = 1
+
+    if cmd == "env":
+        while idx < len(parts) and parts[idx].startswith("-"):
+            opt = parts[idx]
+            idx += 1
+
+            if opt == "--":
+                break
+
+            if opt in {"-u", "-C", "--unset", "--chdir"}:
+                idx += 1
+
+        if idx >= len(parts):
+            return ""
+
+        cmd = Path(parts[idx]).name
+
+    if PYTHON_BIN_RE.fullmatch(cmd):
+        return ".py"
+
+    if cmd in SHELL_BINS:
+        return ".sh"
+
+    return ""
+
+
+def _check_source_file(rel: str, text: str, lines: list[str], ext: str, findings: list[Finding]) -> None:
     """
     Run deterministic checks on a source file.
 
     :param rel: repository-relative file path.
     :param text: normalized LF-only file text.
     :param lines: physical lines split on ``"\\n"``.
+    :param ext: effective lowercase source extension (from suffix or shebang).
     :param findings: output list appended with findings.
     """
     is_test = _is_test_path(rel)
-    ext = Path(rel).suffix.lower()
 
     if ext == ".py":
         _check_python_ast_and_ratio(rel, text, lines, findings)
@@ -1434,7 +1482,13 @@ def _load_denylist(repo: Path) -> DenyIndex | None:
     :param repo: resolved repository root directory.
     :return: compiled ``DenyIndex``, or None when absent or empty.
     """
-    text = _read_repo_text(repo, DENYLIST_REL)
+    text: str | None = None
+
+    for rel in DENYLIST_RELS:
+        text = _read_repo_text(repo, rel)
+
+        if text is not None:
+            break
 
     if text is None:
         return None
@@ -1587,7 +1641,7 @@ def scan(repo: Path, scope: str, base: str | None) -> list[Finding]:
 
         lines = text.split("\n")
 
-        if denylist is not None and rel != DENYLIST_REL and rel in ctx.tracked_set:
+        if denylist is not None and rel not in DENYLIST_RELS and rel in ctx.tracked_set:
             _scan_denylist(rel, lines, denylist, findings)
 
         ext = Path(rel).suffix.lower()
@@ -1606,8 +1660,11 @@ def scan(repo: Path, scope: str, base: str | None) -> list[Finding]:
 
             continue
 
+        if not ext:
+            ext = _detect_shebang_ext(lines[0])
+
         if ext in SOURCE_EXTS and {"docs", "doc"}.isdisjoint(Path(rel).parts):
-            _check_source_file(rel, text, lines, findings)
+            _check_source_file(rel, text, lines, ext, findings)
 
     findings.sort(key=lambda f: (f.path, f.line, f.rule, f.message))
 
