@@ -30,13 +30,23 @@
 #   <model>  resolved model from `## Models` for the active harness as <model> or <model>@<effort>
 #            when effort is set; recorded so the reviewer-tier rule is auditable after the fact
 #   history  <ledger-root>/<repo-slug>/<id>.history.jsonl, one JSON line per record
+#   root     $GATE_LEDGER_ROOT, else $DEV_TEAM_HOME/gate-ledger, else
+#            ${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger (legacy fallback for reads and reset: ~/.claude/gate-ledger)
 set -euo pipefail
 
 BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LEDGER_ROOT="${GATE_LEDGER_ROOT:-$HOME/.claude/gate-ledger}"
 KNOWN_GATES=(pr-reviewer code-health oss-reviewer security-review readme-writer)
 
 usage() { sed -n '/^# Usage:/,/^[^#]/{/^#/p;}' "$0"; exit 2; }
+[[ $# -ge 1 ]] || usage
+case "$1" in -h|--help) usage ;; esac
+
+# shellcheck source=../hooks/_config-home.sh disable=SC1091
+source "$BIN_DIR/../hooks/_config-home.sh"
+{
+  IFS= read -r LEDGER_ROOT
+  IFS= read -r LEGACY_LEDGER_ROOT
+} < <(dev_team_ledger_roots)
 
 is_known_gate() {
   local g
@@ -94,9 +104,18 @@ resolve_required_gates() {
 
 ledger_path() {
   # slugify repo + id into a stable path
-  local repo="$1" id="$2"
+  local repo="$1" id="$2" root="${3:-$LEDGER_ROOT}"
   local slug; slug="$(printf '%s' "$repo" | sed -e 's#^/##' -e 's#[/:]#__#g')"
-  printf '%s/%s/%s.json' "$LEDGER_ROOT" "$slug" "$id"
+  printf '%s/%s/%s.json' "$root" "$slug" "$id"
+}
+
+read_ledger_path() {
+  local path; path="$(ledger_path "$1" "$2")"
+  if [[ ! -f "$path" && -n "$LEGACY_LEDGER_ROOT" ]]; then
+    local legacy; legacy="$(ledger_path "$1" "$2" "$LEGACY_LEDGER_ROOT")"
+    [[ -f "$legacy" ]] && path="$legacy"
+  fi
+  printf '%s\n' "$path"
 }
 
 run_locked_ledger_op() {
@@ -224,7 +243,7 @@ cmd_check() {
     echo "gate-ledger: no required gates resolved" >&2
     return 2
   fi
-  local path; path="$(ledger_path "$repo" "$id")"
+  local path; path="$(read_ledger_path "$repo" "$id")"
   if [[ ! -f "$path" ]]; then
     echo "no ledger for $repo#$id (expected $path)"; return 1
   fi
@@ -246,7 +265,7 @@ cmd_check() {
 
 cmd_show() {
   [[ $# -eq 2 ]] || usage
-  local path; path="$(ledger_path "$1" "$2")"
+  local path; path="$(read_ledger_path "$1" "$2")"
   if [[ -f "$path" ]]; then cat "$path"; else echo "no ledger at $path"; exit 1; fi
 }
 
@@ -255,15 +274,36 @@ cmd_reset() {
   local path; path="$(ledger_path "$1" "$2")"
   run_locked_ledger_op reset "$path"
   echo "reset $path"
+  if [[ -n "$LEGACY_LEDGER_ROOT" ]]; then
+    local legacy; legacy="$(ledger_path "$1" "$2" "$LEGACY_LEDGER_ROOT")"
+    if [[ -f "$legacy" ]]; then
+      run_locked_ledger_op reset "$legacy"
+      echo "reset $legacy"
+    fi
+  fi
 }
 
 cmd_stats() {
   [[ $# -le 1 ]] || usage
-  local dir="$LEDGER_ROOT" f data
-  [[ $# -eq 0 ]] || dir="$(dirname "$(ledger_path "$1" x)")"
+  local -a candidates=("$LEDGER_ROOT") dirs=()
+  local root d prev f data
+  [[ -n "$LEGACY_LEDGER_ROOT" ]] && candidates+=("$LEGACY_LEDGER_ROOT")
+  for root in "${candidates[@]}"; do
+    if [[ $# -eq 0 ]]; then
+      d="$root"
+    else
+      d="$(dirname "$(ledger_path "$1" x "$root")")"
+    fi
+    [[ -d "$d" ]] || continue
+    for prev in "${dirs[@]+"${dirs[@]}"}"; do
+      [[ "$d" -ef "$prev" ]] && continue 2
+    done
+    dirs+=("$d")
+  done
+  (( ${#dirs[@]} > 0 )) || { echo "no history"; return 0; }
   data="$(while IFS= read -r f; do
     jq -c . "$f" || { echo "gate-ledger: cannot parse $f" >&2; exit 1; }
-  done < <(find "$dir" -name '*.history.jsonl' 2>/dev/null))"
+  done < <(find -H "${dirs[@]}" -name '*.history.jsonl' 2>/dev/null))"
   [[ -n "$data" ]] || { echo "no history"; return 0; }
   jq -rs '
     (["gate", "records", "not_clean", "findings"] | @tsv),
@@ -274,7 +314,6 @@ cmd_stats() {
   ' <<< "$data"
 }
 
-[[ $# -ge 1 ]] || usage
 cmd="$1"; shift
 case "$cmd" in
   record) cmd_record "$@" ;;
@@ -282,6 +321,5 @@ case "$cmd" in
   show)   cmd_show "$@" ;;
   reset)  cmd_reset "$@" ;;
   stats)  cmd_stats "$@" ;;
-  -h|--help) usage ;;
   *) echo "gate-ledger: unknown command '$cmd'" >&2; usage ;;
 esac

@@ -8,7 +8,7 @@ merge_method: squash
 # Development process
 
 Example for a machine with Asana tickets, GitHub code, and no worktrees. Fill every `<...>` value
-and place at a repo root or `~/.claude/DEV_PROCESS.md`.
+and place at a repo root or `~/.config/dev-team/DEV_PROCESS.md` (`~/.claude/` fallback).
 
 Asana is reached through its official MCP server (OAuth), added once per machine:
 

@@ -43,6 +43,8 @@ expect_clean "two sentences" "Run the check. Then merge."
 expect_clean "periods inside backticks are not sentences" 'Use `a. b. c.` here. Then stop.'
 expect_clean "a period not followed by a space" "Pin the version to v1.2.3 exactly."
 expect_clean "allowed claude paths" 'Read `~/.claude/DEV_PROCESS.md`, `~/.claude/gate-ledger/x`, `~/.claude/settings.json`, and `~/.claude/projects/p`.'
+expect_clean "allowed generic config paths" 'Read `~/.config/dev-team/DEV_PROCESS.md`, `~/.config/dev-team/gate-ledger/x`, and `~/.config/dev-team/lesson-outbox.md`.'
+expect_clean "generic config dir without slash and ending sentence" 'See ~/.config/dev-team/gate-ledger and ~/.config/dev-team/lesson-outbox.md.'
 expect_clean "an alias is not a versioned id" "Run the gate on opus, never sonnet."
 expect_clean "a PR body is not an incident tail" "Describe shortcuts in a PR body."
 expect_clean "a gate name after in PR is not an incident tail" "Run the check in pr-reviewer."
@@ -77,6 +79,9 @@ expect_rule "a versioned opus id" "Run Opus-4 for gates." model-id
 expect_rule "a versioned sonnet id" "Run sonnet-4 for gates." model-id
 expect_rule "a claude path outside the list" 'Read `~/.claude/context/x.md` first.' claude-path
 expect_rule "a claude path after an allowed one" 'Read `~/.claude/settings.json` and `~/.claude/hooks/x.sh`.' claude-path
+expect_rule "a generic config prefix extended" 'Read `~/.config/dev-team/gate-ledger-evil/x` first.' claude-path
+expect_rule "a generic config path outside the list" 'Read `~/.config/dev-team/secret.md` first.' claude-path
+expect_rule "a claude path after an allowed generic config path" 'Read `~/.config/dev-team/lesson-outbox.md` and `~/.claude/hooks/x.sh`.' claude-path
 expect_rule "added after" "Rebase first, added after a failed merge." incident
 expect_rule "after observing" "Rebase first after observing a failure." incident
 expect_rule "observed in" "Rebase first, as observed in the CI run." incident

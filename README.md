@@ -5,10 +5,12 @@
 Claude Code development harness: TPM orchestration, tiered implementers, five review gates, and
 stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md
 
-It reads `DEV_PROCESS.md` from the repository root, falling back to `~/.claude/DEV_PROCESS.md` and
-then to a built-in default.
+It reads `DEV_PROCESS.md` from the repository root, then
+`${DEV_TEAM_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/dev-team}/DEV_PROCESS.md`
+(`~/.config/dev-team/DEV_PROCESS.md` by default; falling back to legacy `~/.claude/DEV_PROCESS.md`
+when `DEV_TEAM_HOME` is unset or empty), then the built-in default.
 
-Status (December 2026): active development (v0.29.1); supports Claude Code, Antigravity, Pi, and
+Status (December 2026): active development (v0.30.0); supports Claude Code, Antigravity, Pi, and
 Codex.
 
 ## Contents
@@ -134,11 +136,13 @@ An optional `## Models` section maps eight canonical roles (`orchestrator`, `tri
 `medium`, `high`, `standard-gates`, `top-gates`, `cold-reader`) per harness (`### claude-code`,
 `### antigravity`, `### pi`, `### codex`, or custom names) to `Model`, optional `Effort`, and
 optional `Backend`. It inherits independently at section level (`<repo>/DEV_PROCESS.md` ->
-`~/.claude/DEV_PROCESS.md` -> `plugins/dev-team/context/dev-process.default.md`), is injected per
-active harness by `session-context.sh models --harness <name>`, and can be queried with
-`dev-process models`, `dev-process models-path`, and `dev-process model <harness> <role>`. Subagents
-and gates stay inside the active harness by default; cross-harness delegation runs only when a row's
-`Backend` names another harness.
+`${DEV_TEAM_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/dev-team}/DEV_PROCESS.md`, with legacy
+`~/.claude/DEV_PROCESS.md` fallback when `DEV_TEAM_HOME` is unset or empty ->
+`plugins/dev-team/context/dev-process.default.md`), is injected per active harness by
+`session-context.sh models --harness <name>`, and can be queried with `dev-process models`,
+`dev-process models-path`, and `dev-process model <harness> <role>`. Subagents and gates stay inside
+the active harness by default; cross-harness delegation runs only when a row's `Backend` names
+another harness.
 
 The Experiment section turns on an experiment mode when the owner asks for one: slice branches are
 merged into one experiment branch with no tickets, change requests, gates, tests, or CI, and its
@@ -217,15 +221,18 @@ review.
 `plugins/dev-team/bin/gate-ledger` records each review gate's verdict per change with atomic locked
 writes for the merge hook to check; run it with no arguments for its commands and arguments.
 `check --repo-dir <dir>` reads the optional `gates:` override (see [Review gates](#review-gates)).
-The ledger root is `~/.claude/gate-ledger`, or the directory `GATE_LEDGER_ROOT` names. A change's
-ledger is `<root>/<repo-slug>/<id>.json`, where the slug is the repo key with a leading `/` removed
-and each `/` or `:` replaced by `__`.
+The ledger root is `GATE_LEDGER_ROOT`, else `$DEV_TEAM_HOME/gate-ledger`, else
+`${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger` (`~/.config/dev-team/gate-ledger` by
+default, with legacy `~/.claude/gate-ledger` fallback for reads and reset when both overrides are
+unset or empty). A change's ledger is `<root>/<repo-slug>/<id>.json`, where the slug is the repo key
+with a leading `/` removed and each `/` or `:` replaced by `__`.
 
 Every record is also appended as one JSON line to `<root>/<repo-slug>/<id>.history.jsonl`, which a
 record at a new head and `reset` leave alone. `stats [<repo-key>]` reads the history files under the
-root, or the one repository's, and prints two tab-separated tables: per gate, the records, the
-records that are not `PASS` with zero findings (`not_clean`), and the findings; per change, the
-distinct heads, the records, and the findings. It prints `no history` when there is none.
+ledger root (plus legacy `~/.claude/gate-ledger` when both overrides are unset or empty), or the one
+repository's, and prints two tab-separated tables: per gate, the records, the records that are not
+`PASS` with zero findings (`not_clean`), and the findings; per change, the distinct heads, the
+records, and the findings. It prints `no history` when there is none.
 
 ## Contributing
 
