@@ -8,7 +8,7 @@ stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md
 It reads `DEV_PROCESS.md` from the repository root, falling back to `~/.claude/DEV_PROCESS.md` and
 then to a built-in default.
 
-Status (December 2026): active development (v0.23.0); supports Claude Code, Antigravity, and Pi.
+Status (December 2026): active development (v0.24.0); supports Claude Code, Antigravity, and Pi.
 
 ## Contents
 
@@ -94,9 +94,10 @@ In Pi, invoke the TPM skill with `/skill:tpm` or delegate a canonical agent thro
 /skill:tpm Add CSV export to the report command
 ```
 
-Use `backend: "pi"` for local subagents (`implementer`, `cold-reader`) and non-authoritative
-pre-submission self-checks; use `backend: "claude"` or `backend: "agy"` for authoritative
-merge-blocking review gates.
+Use `backend: "pi"` for local subagents (`implementer`, `cold-reader`), pre-submission self-checks
+(`selfCheck: true`), or authoritative merge-blocking review gates when `DEV_PROCESS.md` configures
+`pi` under `## Models`; use `backend: "claude"` or `backend: "agy"` for cross-harness authoritative
+gates.
 
 ## DEV_PROCESS.md
 
