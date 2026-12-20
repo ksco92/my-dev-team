@@ -10,7 +10,7 @@ It reads `DEV_PROCESS.md` from the repository root, then
 (`~/.config/dev-team/DEV_PROCESS.md` by default; falling back to legacy `~/.claude/DEV_PROCESS.md`
 when `DEV_TEAM_HOME` is unset or empty), then the built-in default.
 
-Status (December 2026): active development (v0.30.0); supports Claude Code, Antigravity, Pi, and
+Status (December 2026): active development (v0.31.0); supports Claude Code, Antigravity, Pi, and
 Codex.
 
 ## Contents
@@ -183,9 +183,9 @@ does nothing without it; the exact patterns are defined in that script.
 ## Preflight scan
 
 `plugins/dev-team/bin/preflight-scan` runs deterministic checks (`AI001`–`AI011`, `CH001`–`CH008`,
-`DOC001`–`DOC007`) over a diff (`--scope=diff`) or tracked tree (`--scope=full`); `/tpm` runs
-`--scope=diff` before spawning the five gates so mechanical defects are caught before semantic
-review.
+`DOC001`–`DOC007`) over a diff (`--scope=diff`) or tracked tree (`--scope=full`), including
+extensionless `#!` Python/shell scripts for source rules; `/tpm` runs `--scope=diff` before spawning
+the five gates so mechanical defects are caught before semantic review.
 
 | Code     | Checks                                                                                                                                                                                                                                                          |
 | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -198,16 +198,16 @@ review.
 | `AI007`  | Personal `/Users/`, `/home/`, `C:\Users\`, or Homebrew/Cellar paths in non-test source or config files.                                                                                                                                                         |
 | `AI008`  | Placeholder text (`TODO`, `WIP`, `Coming soon`, `Lorem ipsum`, `XXX`, `<placeholder>`) in `README.md`, or placeholder `author`/`maintainer` metadata in configs.                                                                                                |
 | `AI009`  | JS/TS, Prettier, or Python linter/test configs present when matching supported files are absent (`--scope=full`).                                                                                                                                               |
-| `AI010`  | Terms matching optional repo-local denylist `.claude/public-surface-deny.txt` in tracked files.                                                                                                                                                                 |
+| `AI010`  | Terms matching optional repo-local denylist `.dev-team/public-surface-deny.txt` (falling back to `.claude/public-surface-deny.txt`) in tracked files.                                                                                                           |
 | `AI011`  | Em-dash density in `README.md` or `docs/`/`doc/` Markdown with >= 100 prose words (target <= 0.8, max 1.5 per 100 words).                                                                                                                                       |
-| `CH001`  | Comment/docstring prose over 40% of non-blank lines in files with >= 20 non-blank lines (`.py`, non-test JS/TS/Rust/Go).                                                                                                                                        |
+| `CH001`  | Comment/docstring prose over 40% of non-blank lines in files with >= 20 non-blank lines (`.py`, extensionless `#!` Python scripts, and non-test JS/TS/Rust/Go).                                                                                                 |
 | `CH002`  | Documented-absence claims (`# Panics: never`, `:raises ...: none`/`nothing`/`never`, `# Errors` with `never fails`) in non-test source.                                                                                                                         |
 | `CH003`  | Persuasion or defense phrasing in non-test source comments (e.g., `deliberately`, `critically`, `faithful`, `not a gap`).                                                                                                                                       |
-| `CH004`  | Rustdoc intra-doc link syntax (``[`crate::...`]``) in Markdown prose or `.py` source.                                                                                                                                                                           |
+| `CH004`  | Rustdoc intra-doc link syntax (``[`crate::...`]``) in Markdown prose, `.py` source, or extensionless `#!` Python scripts.                                                                                                                                       |
 | `CH005`  | `ponytail:` marker comments in non-test source missing `, <upgrade trigger>`.                                                                                                                                                                                   |
 | `CH006`  | Duplicate top-level `test_*` definitions in a Python test module.                                                                                                                                                                                               |
 | `CH007`  | Test-evidence claims (`confirmed empirically`, `verified against`) in non-test comments, or ordinal sibling-test references (`the previous test`, `the test above`, `the test below`) in comments.                                                              |
-| `CH008`  | Identical top-level non-`test_*` helpers (>= 4 statements and >= 8 lines) across Python test files (excluding `conftest.py`).                                                                                                                                   |
+| `CH008`  | Identical top-level non-`test_*` helpers (>= 4 statements and >= 8 lines) across `.py` test files (excluding `conftest.py`; `.py`-only).                                                                                                                        |
 | `DOC001` | Duplicate Markdown headings (case- and whitespace-normalized) within a file.                                                                                                                                                                                    |
 | `DOC002` | Broken relative Markdown links pointing outside the repo or to missing files.                                                                                                                                                                                   |
 | `DOC003` | Missing or non-SPDX root license file, unfilled `<COPYRIGHT HOLDER>`, or manifest `license` mismatch.                                                                                                                                                           |
