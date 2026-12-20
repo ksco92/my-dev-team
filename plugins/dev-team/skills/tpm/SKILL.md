@@ -29,12 +29,11 @@ project you could read or ask.
 
 ## Context to load first
 
-`./CLAUDE.md`, `./.claude/CLAUDE.md`, `./.claude/skills/tpm/SKILL.md` (project override of this
-skill — it wins), `./docs/product/` (the Product Brief from the `pm` skill: target user, MVP scope,
-explicit non-goals), and any `./TODO.md`, `./docs/decisions/`, `./specs/`. Where the project
-contradicts this skill's defaults, the project wins. Also load the resolved development process,
-`${CLAUDE_PLUGIN_ROOT}/bin/dev-process show` (already in context from session start; re-read with
-`--repo <dir>` after changing repositories).
+`./AGENTS.md`, `./CLAUDE.md`, `./.dev-team/skills/tpm/SKILL.md` (or legacy `./.claude/CLAUDE.md`,
+`./.claude/skills/tpm/SKILL.md`; project override — it wins), `./docs/product/` (the Product Brief
+from `pm`: target user, MVP scope, non-goals), `./TODO.md`, `./docs/decisions/`, `./specs/`. Project
+rules override defaults. Also load `${CLAUDE_PLUGIN_ROOT}/bin/dev-process show` (from session start;
+re-read with `--repo <dir>` after changing repos).
 
 ## Phase 1 — Requirements
 

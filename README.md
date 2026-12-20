@@ -2,15 +2,15 @@
 
 ![CI](https://github.com/ksco92/my-dev-team/actions/workflows/ci.yml/badge.svg)
 
-Claude Code development harness: TPM orchestration, tiered implementers, five review gates, and
-stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md
+Multi-harness AI development workflow: TPM orchestration, tiered implementers, five review gates,
+and stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md
 
 It reads `DEV_PROCESS.md` from the repository root, then
 `${DEV_TEAM_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/dev-team}/DEV_PROCESS.md`
 (`~/.config/dev-team/DEV_PROCESS.md` by default; falling back to legacy `~/.claude/DEV_PROCESS.md`
 when `DEV_TEAM_HOME` is unset or empty), then the built-in default.
 
-Status (December 2026): active development (v0.31.0); supports Claude Code, Antigravity, Pi, and
+Status (December 2026): active development (v0.32.0); supports Claude Code, Antigravity, Pi, and
 Codex.
 
 ## Contents
@@ -93,8 +93,9 @@ dev-team hooks into `$CODEX_HOME/hooks.json` (wired through `hooks/codex-hook.sh
 `dev-team@ksco92` for the ChatGPT macOS app / Codex Plugins UI via
 [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json) and
 [`plugins/dev-team/.codex-plugin/plugin.json`](plugins/dev-team/.codex-plugin/plugin.json). Approve
-the merged hooks via `/hooks` inside Codex. Flags: `--codex-home <dir>`, `--codex-bin <path>`,
-`--source <dir>`, `--skip-plugin`, and `--uninstall`.
+the merged hooks via `/hooks` inside Codex. After `git pull`, re-run `install-codex` to refresh the
+versioned plugin cache, `agents/*.toml`, and `hooks.json`. Flags: `--codex-home <dir>`,
+`--codex-bin <path>`, `--source <dir>`, `--skip-plugin`, and `--uninstall`.
 
 ## Usage
 

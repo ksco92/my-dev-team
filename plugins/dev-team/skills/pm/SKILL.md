@@ -36,7 +36,8 @@ Read these if they exist:
 
 1. **`./CLAUDE.md`**: what this project is about
 2. **`./README.md`**: public-facing description, if any
-3. **`./.claude/skills/pm/SKILL.md`**: project-level override of this skill
+3. **`./.dev-team/skills/pm/SKILL.md`** (or legacy `./.claude/skills/pm/SKILL.md`): project-level
+   override of this skill
 4. **`./docs/product/`, `./specs/`, or `./decisions/`**: prior product thinking
 
 If the project version of this skill exists, **it wins**.

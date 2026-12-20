@@ -54,7 +54,8 @@ If run with `--severity=blockers-only`, suppress INFO findings and report only B
 
 Before reviewing, read:
 
-1. **`<repo>/CLAUDE.md`** if present: project conventions and documented exemptions.
+1. **`<repo>/AGENTS.md`** and **`<repo>/CLAUDE.md`** (if present), and **`<repo>/.dev-team/rules/`**
+   (or legacy `.claude/rules/`): project conventions and documented exemptions.
 2. **`<repo>/.gitignore`**: to distinguish intentionally tracked files from leaks.
 3. **`<repo>/pyproject.toml` / `package.json` / `Cargo.toml` / etc.**: declared license and
    dependencies.
@@ -62,9 +63,10 @@ Before reviewing, read:
 
 ### Project-specific exemptions
 
-Treat documented project conventions in `CLAUDE.md` as legitimate: multi-`#` visual section
-separators, Sphinx docstrings enforced by `pydoclint`/`max-lint`, mypy narrowing `assert`, and
-`# pragma: no cover` on unreachable branches under a 95%+ gate. When in doubt, flag as INFO.
+Treat documented project conventions in `AGENTS.md`, `CLAUDE.md`, or `.dev-team/rules/` (or legacy
+`.claude/rules/`) as legitimate: multi-`#` visual section separators, Sphinx docstrings enforced by
+`pydoclint`/`max-lint`, mypy narrowing `assert`, and `# pragma: no cover` on unreachable branches
+under a 95%+ gate. When in doubt, flag as INFO.
 
 ## Review scope (`--scope=full` | `--scope=diff`)
 
