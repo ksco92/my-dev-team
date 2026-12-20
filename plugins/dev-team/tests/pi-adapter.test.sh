@@ -1937,7 +1937,6 @@ await test("run_agent async: true handles synchronous spawn throws (NUL byte) an
     assert.equal(messages[0].message.details.status, "failed");
   });
 
-  // Confirm the failed spawn freed its concurrency slot (all 16 slots remain available).
   await withStubEnv("PI", "stub-pi-slot-free", { PI_STUB_SLEEP_SEC: "5", PI_STUB_STDOUT: "ok" }, async () => {
     try {
       for (let i = 0; i < 16; i += 1) {
@@ -1949,7 +1948,6 @@ await test("run_agent async: true handles synchronous spawn throws (NUL byte) an
     }
   });
 
-  // Confirm unexpected finalize rejection transitions job to failed with wakeup instead of staying running.
   const jmMessages = [];
   const jm = createJobManager({ sendMessage: (message, options) => jmMessages.push({ message, options }) });
   const bad = jm.launch({

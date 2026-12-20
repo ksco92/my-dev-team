@@ -1,11 +1,11 @@
 /** Background job lifecycle manager and manage_agents tool handlers for the Pi adapter. */
 export const MAX_AGENT_TIMEOUT_SECONDS = 3_600;
-export const MAX_CONCURRENT_JOBS = 16;
-export const MAX_STORED_JOBS = 64;
+const MAX_CONCURRENT_JOBS = 16;
+const MAX_STORED_JOBS = 64;
 const CANCEL_SETTLE_TIMEOUT_SECONDS = 3;
 
-export const MANAGE_ACTIONS = ["list", "wait", "cancel"] as const;
-export type ManageAction = (typeof MANAGE_ACTIONS)[number];
+const MANAGE_ACTIONS = ["list", "wait", "cancel"] as const;
+type ManageAction = (typeof MANAGE_ACTIONS)[number];
 
 export const MANAGE_AGENTS_SCHEMA = {
   type: "object",
@@ -50,7 +50,7 @@ export interface JobTerminalDetails {
   error?: string;
 }
 
-export interface JobSummary {
+interface JobSummary {
   jobId: string;
   agent: string;
   backend: string;
@@ -190,11 +190,8 @@ function formatSingleJobResult(job: JobRecord): ToolTextResult<JobTerminalDetail
   };
 }
 
-function formatJobMessage(
-  job: Pick<JobRecord, "id" | "agent" | "backend" | "status" | "output">,
-  text?: string,
-): string {
-  return `[job ${job.id} (${job.agent}/${job.backend}) ${job.status}]\n\n${text ?? job.output ?? ""}`;
+function formatJobMessage(job: JobRecord): string {
+  return `[job ${job.id} (${job.agent}/${job.backend}) ${job.status}]\n\n${job.output ?? ""}`;
 }
 
 async function awaitCompletion(
@@ -271,32 +268,31 @@ async function settleJob<TResult>(
   record: JobRecord,
   spec: JobLaunchSpec<TResult>,
 ): Promise<void> {
+  let settled: SettledJobResult;
   try {
     const res = await spec.start(record.abortController.signal);
-    const settled = await spec.finalize(res);
-    const details: JobTerminalDetails = { jobId: record.id, ...settled.details };
-    record.output = settled.text;
-    record.status = settled.status;
-    record.finishedAt = new Date().toISOString();
-    record.details = details;
-    if (!record.suppressedWakeup && !state.shuttingDown) await deliverWakeup(state.pi, record, details);
+    settled = await spec.finalize(res);
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
-    const details: JobTerminalDetails = {
-      jobId: record.id,
+    settled = {
       status: "failed",
-      agent: record.agent,
-      backend: record.backend,
-      authoritative: false,
-      exitCode: 1,
-      error,
+      text: error,
+      details: {
+        status: "failed",
+        agent: record.agent,
+        backend: record.backend,
+        authoritative: false,
+        exitCode: 1,
+        error,
+      },
     };
-    record.output = error;
-    record.status = "failed";
-    record.finishedAt = new Date().toISOString();
-    record.details = details;
-    if (!record.suppressedWakeup && !state.shuttingDown) await deliverWakeup(state.pi, record, details);
   }
+  const details: JobTerminalDetails = { jobId: record.id, ...settled.details };
+  record.output = settled.text;
+  record.status = settled.status;
+  record.finishedAt = new Date().toISOString();
+  record.details = details;
+  if (!record.suppressedWakeup && !state.shuttingDown) await deliverWakeup(state.pi, record, details);
 }
 
 function launchJob<TResult>(
