@@ -53,10 +53,10 @@ Two gaps exist in `plugins/dev-team/bin/preflight-scan`:
     checks (e.g., personal path `AI007` or Python-specific check such as duplicate `def` `CH006`).
   - Non-script extensionless files (`LICENSE`, `Makefile`, plain text) not misclassified as source
     files.
-- [x] Bump version `0.29.1` -> `0.30.0` (minor: new `.dev-team/` denylist path and `#!` shebang
-      scanning; will be re-bumped cleanly on rebase if Slice #1 merges first) across all 4 version
-      files (`plugins/dev-team/.claude-plugin/plugin.json`,
-      `plugins/dev-team/.codex-plugin/plugin.json`, `package.json`, `README.md` status line).
+- [x] Bump version `0.30.0` -> `0.31.0` (minor: new `.dev-team/` denylist path and `#!` shebang
+      scanning; re-bumped after Slice #1 merged as `0.30.0`) across all 4 version files
+      (`plugins/dev-team/.claude-plugin/plugin.json`, `plugins/dev-team/.codex-plugin/plugin.json`,
+      `package.json`, `README.md` status line).
 - [x] Commit this ticket (`docs/plan/preflight-shebang-and-dev-team-denylist.md`) with
       `status: done`.
 - [x] Run all local non-eval checks (`claude plugin validate`, `shellcheck`, `py_compile`,
