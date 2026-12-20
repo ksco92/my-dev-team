@@ -10,7 +10,7 @@ It reads `DEV_PROCESS.md` from the repository root, then
 (`~/.config/dev-team/DEV_PROCESS.md` by default; falling back to legacy `~/.claude/DEV_PROCESS.md`
 when `DEV_TEAM_HOME` is unset or empty), then the built-in default.
 
-Status (December 2026): active development (v0.32.0); supports Claude Code, Antigravity, Pi, and
+Status (December 2026): active development (v0.33.0); supports Claude Code, Antigravity, Pi, and
 Codex.
 
 ## Contents
@@ -77,7 +77,7 @@ pi install git:github.com/ksco92/my-dev-team
 The package registers [`plugins/dev-team/pi/dev-team.ts`](plugins/dev-team/pi/dev-team.ts) and
 exposes [`plugins/dev-team/skills/`](plugins/dev-team/skills/). The extension delegates session
 context (`session-context.sh`) and Bash guards (`merge-gate.sh`, `attribution-guard.sh`) to the
-canonical hooks and provides the `run_agent` tool (see [Usage](#usage)).
+canonical hooks and provides the `run_agent` and `manage_agents` tools (see [Usage](#usage)).
 
 ### Codex
 
@@ -109,16 +109,17 @@ Other entry points are `/pm` (product brief), `/audit` (repository audit), and `
 distribution).
 
 In Pi, invoke the TPM skill with `/skill:tpm` or delegate a canonical agent through the registered
-`run_agent` tool:
+`run_agent` tool (pass `async: true` for non-blocking background execution and `manage_agents` to
+`list`, `wait`, or `cancel` jobs):
 
 ```
 /skill:tpm Add CSV export to the report command
 ```
 
-Use `backend: "pi"` for local subagents (`implementer`, `cold-reader`), pre-submission self-checks
-(`selfCheck: true`), or authoritative merge-blocking review gates when `DEV_PROCESS.md` configures
-`pi` under `## Models`; use `backend: "claude"`, `backend: "agy"`, or `backend: "codex"` for
-cross-harness authoritative gates.
+Use `backend: "pi"` for local subagents (`implementer`, `cold-reader`, `researcher`), pre-submission
+self-checks (`selfCheck: true`), or authoritative merge-blocking review gates when `DEV_PROCESS.md`
+configures `pi` under `## Models`; use `backend: "claude"`, `backend: "agy"`, or `backend: "codex"`
+for cross-harness authoritative gates.
 
 In Codex or the ChatGPT macOS app, invoke skills with `$dev-team:tpm` (or mention `@dev-team`).
 

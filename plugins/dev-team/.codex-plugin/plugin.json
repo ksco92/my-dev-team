@@ -1,6 +1,6 @@
 {
   "name": "dev-team",
-  "version": "0.32.0",
+  "version": "0.33.0",
   "description": "Multi-harness AI development workflow: TPM orchestration, tiered implementers, five review gates, and stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md",
   "author": {
     "name": "Rodrigo"
