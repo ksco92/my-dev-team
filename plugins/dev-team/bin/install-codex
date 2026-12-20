@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TypedDict, cast
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _installer_common import agent_pointer_lines, parse_frontmatter, write_no_follow
 
@@ -185,8 +186,13 @@ def _load_manifest(manifest_path: Path) -> _Manifest | None:
     if not isinstance(commands, list) or not all(isinstance(item, str) for item in commands):
         raise RuntimeError(f"invalid hook_commands list in {manifest_path}.")
 
+    version = data.get("version", 1)
+
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise RuntimeError(f"invalid version in {manifest_path}.")
+
     return {
-        "version": int(data.get("version", 1)),
+        "version": version,
         "source": str(data.get("source", "")),
         "agents": list(agents),
         "hook_commands": list(commands),
@@ -515,7 +521,6 @@ def install(source: Path, codex_home: Path, codex_bin: Path | None = None, skip_
     :param codex_home: destination Codex home directory.
     :param codex_bin: optional explicit path to the ``codex`` binary.
     :param skip_plugin: skip Codex marketplace and plugin registration when True.
-    :raises RuntimeError: when source validation, safety checks, or plugin registration fail.
     """
     resolved_source, hook_script, agent_sources = _resolve_source_inputs(source)
     _validate_codex_home(codex_home, "install into")

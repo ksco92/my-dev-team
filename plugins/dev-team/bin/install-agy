@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _installer_common import agent_pointer_lines, parse_frontmatter, write_no_follow
 

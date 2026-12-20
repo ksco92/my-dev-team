@@ -442,6 +442,25 @@ EOF
 check "uninstall refuses manifest path-traversal agent entry" "$?" "2"
 check "path-traversal victim file survives untouched" "$(cat "$traversal_home/victim.txt")" "keep"
 
+bad_ver_home="$TMP/bad-ver-home"
+mkdir -p "$bad_ver_home"
+echo '{"version":"bad","agents":[],"hook_commands":[]}' >"$bad_ver_home/.dev-team-codex-manifest.json"
+"$INSTALLER" --uninstall --codex-home "$bad_ver_home" >/dev/null 2>"$err_file"
+check "uninstall refuses string manifest version with exit 2" "$?" "2"
+check "string manifest version writes clean error without traceback" \
+  "$(grep -q 'invalid version' "$err_file" && ! grep -q 'Traceback' "$err_file" && echo yes || echo no)" "yes"
+
+echo '{"version":true,"agents":[],"hook_commands":[]}' >"$bad_ver_home/.dev-team-codex-manifest.json"
+"$INSTALLER" --uninstall --codex-home "$bad_ver_home" >/dev/null 2>"$err_file"
+check "uninstall refuses boolean manifest version with exit 2" "$?" "2"
+check "boolean manifest version writes clean error without traceback" \
+  "$(grep -q 'invalid version' "$err_file" && ! grep -q 'Traceback' "$err_file" && echo yes || echo no)" "yes"
+
+PYTHONSAFEPATH=1 "$INSTALLER" --help >/dev/null 2>&1
+check "install-codex --help succeeds under PYTHONSAFEPATH=1" "$?" "0"
+PYTHONSAFEPATH=1 "$PLUGIN/bin/install-agy" --help >/dev/null 2>&1
+check "install-agy --help succeeds under PYTHONSAFEPATH=1" "$?" "0"
+
 # --- Plugin registration with stub codex binary ---
 stub_repo="$TMP/stub-repo"
 stub_src="$stub_repo/plugins/dev-team"
