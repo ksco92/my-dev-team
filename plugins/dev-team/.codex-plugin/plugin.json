@@ -1,6 +1,6 @@
 {
   "name": "dev-team",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "description": "Claude Code development harness: TPM orchestration, tiered implementers, five review gates, and stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md",
   "author": {
     "name": "Rodrigo"
