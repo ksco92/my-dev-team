@@ -36,6 +36,7 @@ ROOT_MANIFESTS = frozenset({
     "Cargo.toml",
     ".claude-plugin/plugin.json",
     ".claude-plugin/marketplace.json",
+    ".codex-plugin/plugin.json",
 })
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_COMMENT_RATIO = 0.40
@@ -55,7 +56,7 @@ TASK_LEFTOVER_RE = re.compile(
     r"\bfor[ \t]+issue[ \t]+#\d+\b|"
     r"\bper[ \t]+reviewer[ \t]+request\b|"
     r"\brequested[ \t]+during[ \t]+review\b|"
-    r"\bgenerated[ \t]+by[ \t]+(?:claude|gpt|chatgpt|gemini)\b|"
+    r"\bgenerated[ \t]+by[ \t]+(?:claude|gpt|chatgpt|gemini|codex)\b|"
     r"🤖[ \t]+Generated[ \t]+with[ \t]+\[?Claude[ \t]+Code)",
     re.IGNORECASE,
 )
@@ -133,6 +134,8 @@ TRANSCRIPT_PATTERNS = (
     re.compile(r"^\.specstory/history/.*\.md$"),
     re.compile(r"^\.aider\.(?:input\.history|chat\.history\.md)$"),
     re.compile(r"^\.claude/projects/.*\.jsonl$"),
+    re.compile(r"^\.codex/rollout.*\.jsonl$"),
+    re.compile(r"^\.codex/sessions/"),
     re.compile(r"^\.cursor/chats/"),
     re.compile(r"^\.windsurf/history/"),
     re.compile(r"^\.continue/sessions/"),
@@ -470,7 +473,12 @@ def _load_manifests(ctx: ScanContext) -> list[ManifestData]:
 
     for rel in sorted(ctx.tracked_set | ctx.scope_set):
         parts = Path(rel).parts
-        is_plugin = len(parts) == 4 and parts[0] == "plugins" and parts[2] == ".claude-plugin" and parts[3] == "plugin.json"
+        is_plugin = (
+            len(parts) == 4
+            and parts[0] == "plugins"
+            and parts[2] in {".claude-plugin", ".codex-plugin"}
+            and parts[3] == "plugin.json"
+        )
 
         if rel not in ROOT_MANIFESTS and not is_plugin:
             continue

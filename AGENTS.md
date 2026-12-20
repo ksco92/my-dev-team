@@ -6,8 +6,10 @@ See the root README for what this repo is.
 
 - `AGENTS.md`, repository instructions for all harnesses (`CLAUDE.md` imports it with `@AGENTS.md`).
 - `.claude-plugin/`, the marketplace manifest.
+- `.agents/plugins/`, the Codex marketplace catalog.
 - `package.json`, the native Pi package manifest exposing the Pi extension and skills.
 - `plugins/dev-team/.claude-plugin/`, the plugin manifest.
+- `plugins/dev-team/.codex-plugin/`, the Codex plugin manifest.
 - `plugins/dev-team/skills/`, the TPM, PM, audit, lessons, and three review-gate skills.
 - `plugins/dev-team/agents/`, the implementer, reviewer, and cold-reader agent definitions.
 - `plugins/dev-team/context/`, the stack guides, TPM procedure references, harness policy,
@@ -45,6 +47,7 @@ bash plugins/dev-team/tests/verdict-guard.test.sh
 bash plugins/dev-team/tests/preflight-scan.test.sh
 bash plugins/dev-team/tests/agy-adapter.test.sh
 bash plugins/dev-team/tests/pi-adapter.test.sh
+bash plugins/dev-team/tests/codex-manifest.test.sh
 bash plugins/dev-team/tests/evals.test.sh
 plugins/dev-team/bin/lesson-lint $(git ls-files 'plugins/dev-team/*.md')
 claude plugin eval plugins/dev-team --case readme-writer-doc-drift --scaffold --runs 1 --ablation none --trust-plugin --max-cost-usd 2

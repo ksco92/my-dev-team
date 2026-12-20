@@ -1,0 +1,20 @@
+{
+  "name": "ksco92",
+  "interface": {
+    "displayName": "ksco92"
+  },
+  "plugins": [
+    {
+      "name": "dev-team",
+      "source": {
+        "source": "local",
+        "path": "./plugins/dev-team"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}
