@@ -422,7 +422,7 @@ for ai_name in "Cod""ex" "Open""AI" "Chat""GPT"; do
 $ai_trailer\"" "$on_main")"
   check "a commit carrying $ai_name trailer is refused" "${out%% *}" "2"
 done
-for gen_brand in "Cod""ex" "Chat""GPT"; do
+for gen_brand in "Cod""ex" "Open""AI" "Chat""GPT"; do
   gen_line="Generated ""with $gen_brand"
   out="$(run attribution-guard.sh "git commit -m \"Fix it
 

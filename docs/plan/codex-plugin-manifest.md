@@ -75,13 +75,13 @@ Codex-aware attribution and preflight hygiene rules.
 2. Create `plugins/dev-team/.codex-plugin/plugin.json` with byte-identical `description`, matching
    `version` and `license`, `skills: "./skills/"`, and `interface` metadata.
 3. Update `plugins/dev-team/hooks/attribution-guard.sh` line 10 `ATTR` regex:
-   `co-authored-by:.*(claude|anthropic|gemini|antigravity|codex|openai|chatgpt)|claude-session:|generated with \[?(claude code|gemini|antigravity|codex|chatgpt)|🤖 generated`.
+   `co-authored-by:.*(claude|anthropic|gemini|antigravity|codex|openai|chatgpt)|claude-session:|generated with \[?(claude code|gemini|antigravity|codex|openai|chatgpt)|🤖 generated`.
 4. Update `plugins/dev-team/bin/preflight-scan`:
    - Add `".codex-plugin/plugin.json"` to `ROOT_MANIFESTS`.
    - In `_load_manifests`, change `parts[2] == ".claude-plugin"` to
      `parts[2] in {".claude-plugin", ".codex-plugin"}`.
    - In `TASK_LEFTOVER_RE`, add `codex` to `(?:claude|gpt|chatgpt|gemini|codex)`.
-   - In `TRANSCRIPT_PATTERNS`, append `re.compile(r"^\.codex/rollout.*\.jsonl$")` and
+   - In `TRANSCRIPT_PATTERNS`, append `re.compile(r"^\.codex/rollout[^/]*\.jsonl$")` and
      `re.compile(r"^\.codex/sessions/")`.
 5. Add unit tests to `merge-gate.test.sh` and `preflight-scan.test.sh`, create
    `plugins/dev-team/tests/codex-manifest.test.sh`, and add the new test step to

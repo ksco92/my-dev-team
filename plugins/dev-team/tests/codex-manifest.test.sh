@@ -75,7 +75,7 @@ check "codex license matches package.json" "$codex_lic" "$pkg_lic"
 check "codex license matches .claude-plugin/marketplace.json" "$codex_lic" "$mkt_lic"
 
 CODEX_CLI=""
-if [[ -n "${CODEX_BIN:-}" && -x "${CODEX_BIN:-}" ]]; then
+if [[ -x "${CODEX_BIN:-}" ]]; then
   CODEX_CLI="$CODEX_BIN"
 elif command -v codex >/dev/null 2>&1; then
   CODEX_CLI="$(command -v codex)"

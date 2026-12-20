@@ -134,7 +134,7 @@ TRANSCRIPT_PATTERNS = (
     re.compile(r"^\.specstory/history/.*\.md$"),
     re.compile(r"^\.aider\.(?:input\.history|chat\.history\.md)$"),
     re.compile(r"^\.claude/projects/.*\.jsonl$"),
-    re.compile(r"^\.codex/rollout.*\.jsonl$"),
+    re.compile(r"^\.codex/rollout[^/]*\.jsonl$"),
     re.compile(r"^\.codex/sessions/"),
     re.compile(r"^\.cursor/chats/"),
     re.compile(r"^\.windsurf/history/"),

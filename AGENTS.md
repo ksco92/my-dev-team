@@ -58,8 +58,9 @@ Add `--write` in place of `--check` to reformat.
 
 ## Conventions
 
-Every PR bumps `plugins/dev-team/.claude-plugin/plugin.json` and root `package.json` `version`
-together per semver, with the major-zero rule: a breaking change or a feature bumps minor,
+Every PR bumps `plugins/dev-team/.claude-plugin/plugin.json`,
+`plugins/dev-team/.codex-plugin/plugin.json`, root `package.json`, and the `README.md` status
+`version` together per semver, with the major-zero rule: a breaking change or a feature bumps minor,
 everything else bumps patch. Never bump to `1.0.0` without the owner's explicit say-so.
 
 Markdown prose in skills, agents, and guides states the rule, not the incident: one imperative

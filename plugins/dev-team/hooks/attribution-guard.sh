@@ -7,7 +7,7 @@
 # Exit 2 = blocked.
 set -uo pipefail
 
-ATTR='co-authored-by:.*(claude|anthropic|gemini|antigravity|codex|openai|chatgpt)|claude-session:|generated with \[?(claude code|gemini|antigravity|codex|chatgpt)|🤖 generated'
+ATTR='co-authored-by:.*(claude|anthropic|gemini|antigravity|codex|openai|chatgpt)|claude-session:|generated with \[?(claude code|gemini|antigravity|codex|openai|chatgpt)|🤖 generated'
 
 input="$(cat)"
 command="$(jq -r '.tool_input.command // empty' <<<"$input")"
