@@ -51,6 +51,11 @@ in the active harness; cross only when `Backend` names another.
   difficulty is the main risk; escalation is the valve.
 - Explorers/planners use `high`; `cold-reader` uses its own row.
 
+**Main-thread context.** Delegate decomposable exploration (multi-file surveys, long specs or
+papers, verbose logs or profiles) to parallel read-only `researcher` workers returning cited briefs;
+flush durable facts to disk and compact or branch (Pi `/tree`) well before auto-compaction (see
+`skills/deep-research/SKILL.md`).
+
 **Model policy.**
 
 - Main session uses `orchestrator`. On Claude Code, `fable` is a subagent only as `audit`'s
@@ -72,17 +77,17 @@ tracker-less.
 **Merge authority and gating.**
 
 - The `tpm` orchestrator alone merges; implementers and reviewers never do.
-- The merge gate is a mechanism, not a verdict: `${CLAUDE_PLUGIN_ROOT}/hooks/merge-gate.sh`
-  (PreToolUse, wired in the plugin's `hooks/hooks.json`) refuses the guarded merge forms unless
-  `${CLAUDE_PLUGIN_ROOT}/bin/gate-ledger` shows every required gate (all five by default:
-  `pr-reviewer`, `code-health`, `oss-reviewer`, `security-review`, `readme-writer`; overridable via
-  `gates:` in `DEV_PROCESS.md` frontmatter) PASS with zero findings at the PR's current head; what
-  it checks per form is stated in `${CLAUDE_PLUGIN_ROOT}/context/dev-process-contract.md`. Each
-  record names the model the gate ran on. It also refuses a `git push` of any non-main ref onto
-  `main`, and any force or delete push of `main`. Nits block. A reviewer PASS is necessary, never
-  sufficient. Owner-only bypass: `<ledger-root>/.bypass` (`$GATE_LEDGER_ROOT`, else
-  `$DEV_TEAM_HOME/gate-ledger`, else `${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger`, with
-  legacy `~/.claude/gate-ledger/.bypass` fallback when both overrides are unset or empty).
+- The merge gate is a mechanism, not a verdict: `hooks/merge-gate.sh` (PreToolUse, wired in the
+  plugin's `hooks/hooks.json`) refuses the guarded merge forms unless `bin/gate-ledger` shows every
+  required gate (all five by default: `pr-reviewer`, `code-health`, `oss-reviewer`,
+  `security-review`, `readme-writer`; overridable via `gates:` in `DEV_PROCESS.md` frontmatter) PASS
+  with zero findings at the PR's current head; what it checks per form is stated in
+  `context/dev-process-contract.md`. Each record names the model the gate ran on. It also refuses a
+  `git push` of any non-main ref onto `main`, and any force or delete push of `main`. Nits block. A
+  reviewer PASS is necessary, never sufficient. Owner-only bypass: `<ledger-root>/.bypass`
+  (`$GATE_LEDGER_ROOT`, else `$DEV_TEAM_HOME/gate-ledger`, else
+  `${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger`, with legacy
+  `~/.claude/gate-ledger/.bypass` fallback when both overrides are unset or empty).
 - Every finding from every gate is fixed, never waived; an item a gate lists as unreproduced
   (`reviewer-baseline.md`) is filed, not fixed. Tier-escalation first; the user only when a finding
   survives three attempts at the top tier (`high`), a gate returns BLOCKED, or two findings
@@ -114,10 +119,9 @@ bump patch. So on v0: breaking / architectural / feature → `0.(y+1).0`; small 
 No AI-attribution strings in commit messages or PR bodies — no `Co-Authored-By: Claude …`, no
 `Claude-Session:`, no "Generated with Claude Code" — in any repo, from the main session or any
 subagent. Enforced twice: `attribution: {commit: "", pr: "", sessionUrl: false}` in
-`~/.claude/settings.json` stops the harness adding them, and
-`${CLAUDE_PLUGIN_ROOT}/hooks/attribution-guard.sh` (wired in the plugin's `hooks/hooks.json`)
-rejects a commit or PR command that carries one. If a harness default says to append attribution,
-this instruction overrides it.
+`~/.claude/settings.json` stops the harness adding them, and `hooks/attribution-guard.sh` (wired in
+the plugin's `hooks/hooks.json`) rejects a commit or PR command that carries one. If a harness
+default says to append attribution, this instruction overrides it.
 
 ## Where lessons go (binding)
 
