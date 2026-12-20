@@ -10,8 +10,9 @@ Global `dev-team` runtime paths (`DEV_PROCESS.md`, `gate-ledger`, `.bypass`) cur
 `~/.claude/`, tying non-Claude harnesses (Codex, Antigravity, Pi) to a Claude-specific home
 directory. Move default global config and state paths to
 `${DEV_TEAM_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/dev-team}` (`~/.config/dev-team/` by default)
-with automatic read fallback to legacy `~/.claude/` when explicit override env vars are unset so
-existing installations keep working seamlessly.
+with legacy fallback to `~/.claude/` when explicit override env vars are unset or empty (reads fall
+back and `gate-ledger reset` also clears legacy `<id>.json`) so existing installations keep working
+seamlessly.
 
 ## Requirements
 
@@ -36,14 +37,15 @@ existing installations keep working seamlessly.
 - [x] In `plugins/dev-team/bin/gate-ledger`: - Precedence for `LEDGER_ROOT`: 1. `GATE_LEDGER_ROOT`
       (if set and non-empty) -> no legacy fallback. 2. `DEV_TEAM_HOME` (if set and non-empty) ->
       `$DEV_TEAM_HOME/gate-ledger`, no legacy fallback. 3. Otherwise ->
-      `${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger`, with legacy read-only fallback to
-      `$HOME/.claude/gate-ledger`. - `record` always targets `$LEDGER_ROOT` (the canonical root). -
-      `reset` unlinks canonical `<id>.json` under lock and, when legacy fallback is active and a
-      distinct legacy `<id>.json` exists, unlinks the legacy `<id>.json` under lock too (preserving
-      `.history.jsonl` for `stats`) so `reset` cannot resurrect a shadowed legacy PASS. - `check`
-      and `show` look up `$LEDGER_ROOT` first; when legacy fallback is active and the file is absent
-      in `$LEDGER_ROOT` but exists in `$HOME/.claude/gate-ledger`, read the legacy file. - `stats`
-      reads `.history.jsonl` from deduplicated (by inode) roots: `$LEDGER_ROOT` and
+      `${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger`, with legacy fallback to
+      `$HOME/.claude/gate-ledger` (reads fall back and `reset` also clears legacy `<id>.json`). -
+      `record` always targets `$LEDGER_ROOT` (the canonical root). - `reset` unlinks canonical
+      `<id>.json` under lock and, when legacy fallback is active and a distinct legacy `<id>.json`
+      exists, unlinks the legacy `<id>.json` under lock too (preserving `.history.jsonl` for
+      `stats`) so `reset` cannot resurrect a shadowed legacy PASS. - `check` and `show` look up
+      `$LEDGER_ROOT` first; when legacy fallback is active and the file is absent in `$LEDGER_ROOT`
+      but exists in `$HOME/.claude/gate-ledger`, read the legacy file. - `stats` reads
+      `.history.jsonl` from deduplicated (by inode) roots: `$LEDGER_ROOT` and
       `$HOME/.claude/gate-ledger` when legacy fallback is active and that directory exists.
 - [x] In `plugins/dev-team/hooks/merge-gate.sh`: - Resolve bypass path using the same precedence: 1.
       If `GATE_LEDGER_ROOT` is set and non-empty: check `$GATE_LEDGER_ROOT/.bypass` only. 2. Else if

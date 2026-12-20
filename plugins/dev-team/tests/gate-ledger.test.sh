@@ -280,7 +280,6 @@ check "reset removes legacy-only ledger so check fails" \
 check "reset on legacy-only ledger preserves history for stats" \
   "$(unenv HOME="$p_only_legacy" "$GL" stats only/leg | grep -c "$(tab only/leg 1 1 5 0)")" "1"
 
-# Symlinked ~/.config/dev-team or gate-ledger pointing at ~/.claude must not double-count stats.
 for sym_case in dir ledger; do
   s_home="$TMP/sym-$sym_case"
   mkdir -p "$s_home/.claude/gate-ledger"

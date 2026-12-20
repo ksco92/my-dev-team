@@ -10,7 +10,7 @@ dev_team_process_candidates() {
   fi
 }
 
-# Print canonical ledger root on line 1 and optional legacy read-fallback root (or empty) on line 2.
+# Print canonical ledger root on line 1 and optional legacy fallback root (or empty) on line 2.
 dev_team_ledger_roots() {
   if [[ -n "${GATE_LEDGER_ROOT:-}" ]]; then
     printf '%s\n\n' "$GATE_LEDGER_ROOT"
