@@ -43,7 +43,8 @@ covering CLI argument validation regex sync when documenting new CLI formats.
 - [ ] `claude plugin validate` (both manifests `--strict`), `shellcheck`, `python3 -m py_compile`,
       `prettier@3.6.2 --check`, `preflight-scan --scope=diff`, `git diff --check`, and all 9 test
       scripts pass.
-- [ ] One-line plugin description matches byte-for-byte across all 6 synced files.
+- [ ] One-line plugin description matches byte-for-byte across all 5 synced files (6 repo
+      description fields, plus the live GitHub repo description).
 
 ## Implementation Plan
 

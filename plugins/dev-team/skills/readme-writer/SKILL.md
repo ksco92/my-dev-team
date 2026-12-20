@@ -15,8 +15,8 @@ owner's house style (§8). Where evidence is weak, this file says so instead of 
 
 ## 1. Content baseline (what a README must answer)
 
-GitHub's official five, plus license: an automated gate can check each is answerable from the README
-alone:
+GitHub's official five, plus license (an automated gate can check each is answerable from the README
+alone):
 
 1. **What** the project does (title + short description).
 2. **Why** it is useful: the value proposition. Empirically the most common structural gap, and
@@ -78,10 +78,10 @@ the order backwards. A limitation bullet states the boundary and its trigger, ne
 occurs ("rare in practice").
 
 **Length budget.** Target ≤250 lines. Exempt from the budget: user-facing API reference (every
-export documented with an example) and any table that shows the project's competitiveness:
-benchmarks, comparisons against alternatives, feature matrices, measured data. Those tables stay in
-the README in full; only their _methodology_ moves to the linked report. Everything else over budget
-links out rather than expanding.
+export documented with an example) and any table that shows the project's competitiveness
+(benchmarks, comparisons against alternatives, feature matrices, measured data). Those tables stay
+in the README in full; only their _methodology_ moves to the linked report. Everything else over
+budget links out rather than expanding.
 
 **Multi-surface projects** (a library plus a CLI plus bindings): Install lists each surface as its
 own one-liner, largest audience first; an unpublished channel gets one line ("not yet published;
@@ -177,8 +177,8 @@ support is absent. Therefore:
    you didn't verify.
 2. Sort every candidate paragraph by audience (§2 audience rule) BEFORE drafting: user-facing stays,
    contributor-facing goes to `CONTRIBUTING.md` (create it in the same change if it does not exist).
-   Then draft in the §2 order, house voice: bold value-prop opening (§8: declarative, specific, no
-   marketing fluff, inviting: lead with what the reader can do, not with what the tool cannot),
+   Then draft in the §2 order, house voice: bold value-prop opening (§8, declarative, specific, no
+   marketing fluff, inviting; lead with what the reader can do, not with what the tool cannot),
    dated status, install-every-channel, smallest-complete quickstart, limitations after Usage. Check
    the length budget last and link out, never compress prose into denser prose.
 3. Wire executable examples (§3) where the ecosystem supports it.
