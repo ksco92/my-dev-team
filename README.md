@@ -8,7 +8,7 @@ stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md
 It reads `DEV_PROCESS.md` from the repository root, falling back to `~/.claude/DEV_PROCESS.md` and
 then to a built-in default.
 
-Status (December 2026): active development (v0.25.1); supports Claude Code, Antigravity, and Pi.
+Status (December 2026): active development (v0.25.2); supports Claude Code, Antigravity, and Pi.
 
 ## Contents
 
@@ -207,7 +207,7 @@ distinct heads, the records, and the findings. It prints `no history` when there
 ## Contributing
 
 Report bugs and open feature discussions in
-[GitHub Issues](https://github.com/ksco92/my-dev-team/issues). See [`CLAUDE.md`](CLAUDE.md) for
+[GitHub Issues](https://github.com/ksco92/my-dev-team/issues). See [`AGENTS.md`](AGENTS.md) for
 local validation checks and [`DEV_PROCESS.md`](DEV_PROCESS.md) for the branch, review-gate, and
 merge workflow.
 
