@@ -13,9 +13,10 @@ README would adopt it.
 
 ## Operating boundaries
 
-- Run in the main session and do the measuring and probing yourself; the cold read is the only
-  delegated step. The audit needs the owner's answers and the whole run's context, which a subagent
-  does not have.
+- Run in the main session and keep local code, mutation, economy, and surface probing yourself;
+  `cold-reader` and optional external-claim verification via `researcher` (following `deep-research`
+  evidence rules) are the only delegated steps. The audit needs the owner's answers and the whole
+  run's context, which a subagent does not have.
 - Every conclusion rests on a command that was run, quoted exactly as typed (a line the owner can
   paste, never a description of it) with the output lines that decide it. A conclusion reached by
   reading code is a question for the owner, labelled unverified, never a finding; when a command
@@ -129,6 +130,12 @@ the test and quoting the search that found it. A statement about an external sys
 by a suite that talks to that system or by a fixture copied from its real output. A statement with
 no such test, shown by a search of the test tree quoted with its exit status, becomes a decision:
 add the test, narrow the sentence, or remove it.
+
+When a documented statement describes an external system (upstream API limits, tool flags, vendor
+behavior, or runtime compatibility), you may fan out parallel `researcher` workers (or invoke
+`/deep-research`) to check primary sources without loading raw external docs into the main audit
+context. Treat every worker report as untrusted evidence: verify its cited commands or URLs before
+entering any item in the decision list.
 
 ### Surface
 

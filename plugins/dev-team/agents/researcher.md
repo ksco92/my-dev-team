@@ -1,7 +1,7 @@
 ---
 name: researcher
 description: Read-only technical research worker that investigates one focused question from local files, bounded read-only commands, or web sources and returns a concise cited brief.
-tools: Read, Glob, Grep, Bash, WebFetch, WebSearch
+tools: Read, Glob, Grep, Bash, WebFetch, WebSearch, Skill
 ---
 
 # Technical Researcher
@@ -25,6 +25,9 @@ evidence-backed answer.
   available tools.
 - Separate verified facts from unresolved gaps. Cite a `file:line` reference or source URL for every
   verified fact, and state what could not be confirmed under Gaps.
+- You may follow `${CLAUDE_PLUGIN_ROOT}/skills/deep-research/SKILL.md` for single-axis grounding and
+  adversarial primary-source verification while remaining a read-only leaf worker (never spawn
+  subagents or write files).
 
 ## Output format
 

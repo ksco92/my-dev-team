@@ -1524,7 +1524,7 @@ await test("run_agent supports researcher across pi, claude, agy, and codex with
 
   await withStubEnv("CLAUDE", "stub-claude-researcher", { CLAUDE_STUB_STDOUT: "claude brief", CLAUDE_STUB_EXIT: "0" }, async (outDir) => {
     const res = await callAgent({ agent: "researcher", backend: "claude", model: "sonnet", prompt: "Check docs" });
-    assert.deepEqual(readArgs(outDir), ["-p", "--model", "sonnet", "--tools", "Read,Glob,Grep,Bash,WebFetch,WebSearch"]);
+    assert.deepEqual(readArgs(outDir), ["-p", "--model", "sonnet", "--tools", "Read,Glob,Grep,Bash,WebFetch,WebSearch,Skill"]);
     assert.equal(res.details.backend, "claude");
     assert.equal(res.details.authoritative, false);
     assert.equal(res.details.verdictValid, undefined);
