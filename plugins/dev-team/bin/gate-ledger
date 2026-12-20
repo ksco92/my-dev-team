@@ -30,10 +30,20 @@
 #   <model>  resolved model from `## Models` for the active harness as <model> or <model>@<effort>
 #            when effort is set; recorded so the reviewer-tier rule is auditable after the fact
 #   history  <ledger-root>/<repo-slug>/<id>.history.jsonl, one JSON line per record
+#   root     $GATE_LEDGER_ROOT, else $DEV_TEAM_HOME/gate-ledger, else
+#            ${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger (read fallback: ~/.claude/gate-ledger)
 set -euo pipefail
 
 BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LEDGER_ROOT="${GATE_LEDGER_ROOT:-$HOME/.claude/gate-ledger}"
+LEGACY_LEDGER_ROOT=""
+if [[ -n "${GATE_LEDGER_ROOT:-}" ]]; then
+  LEDGER_ROOT="$GATE_LEDGER_ROOT"
+elif [[ -n "${DEV_TEAM_HOME:-}" ]]; then
+  LEDGER_ROOT="$DEV_TEAM_HOME/gate-ledger"
+else
+  LEDGER_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger"
+  LEGACY_LEDGER_ROOT="$HOME/.claude/gate-ledger"
+fi
 KNOWN_GATES=(pr-reviewer code-health oss-reviewer security-review readme-writer)
 
 usage() { sed -n '/^# Usage:/,/^[^#]/{/^#/p;}' "$0"; exit 2; }
@@ -94,9 +104,18 @@ resolve_required_gates() {
 
 ledger_path() {
   # slugify repo + id into a stable path
-  local repo="$1" id="$2"
+  local repo="$1" id="$2" root="${3:-$LEDGER_ROOT}"
   local slug; slug="$(printf '%s' "$repo" | sed -e 's#^/##' -e 's#[/:]#__#g')"
-  printf '%s/%s/%s.json' "$LEDGER_ROOT" "$slug" "$id"
+  printf '%s/%s/%s.json' "$root" "$slug" "$id"
+}
+
+read_ledger_path() {
+  local path; path="$(ledger_path "$1" "$2")"
+  if [[ ! -f "$path" && -n "$LEGACY_LEDGER_ROOT" ]]; then
+    local legacy; legacy="$(ledger_path "$1" "$2" "$LEGACY_LEDGER_ROOT")"
+    [[ -f "$legacy" ]] && path="$legacy"
+  fi
+  printf '%s\n' "$path"
 }
 
 run_locked_ledger_op() {
@@ -224,7 +243,7 @@ cmd_check() {
     echo "gate-ledger: no required gates resolved" >&2
     return 2
   fi
-  local path; path="$(ledger_path "$repo" "$id")"
+  local path; path="$(read_ledger_path "$repo" "$id")"
   if [[ ! -f "$path" ]]; then
     echo "no ledger for $repo#$id (expected $path)"; return 1
   fi
@@ -246,7 +265,7 @@ cmd_check() {
 
 cmd_show() {
   [[ $# -eq 2 ]] || usage
-  local path; path="$(ledger_path "$1" "$2")"
+  local path; path="$(read_ledger_path "$1" "$2")"
   if [[ -f "$path" ]]; then cat "$path"; else echo "no ledger at $path"; exit 1; fi
 }
 
@@ -259,11 +278,22 @@ cmd_reset() {
 
 cmd_stats() {
   [[ $# -le 1 ]] || usage
-  local dir="$LEDGER_ROOT" f data
-  [[ $# -eq 0 ]] || dir="$(dirname "$(ledger_path "$1" x)")"
+  local -a dirs=()
+  local dir legacy_dir f data
+  if [[ $# -eq 0 ]]; then
+    dir="$LEDGER_ROOT"
+    legacy_dir="$LEGACY_LEDGER_ROOT"
+  else
+    dir="$(dirname "$(ledger_path "$1" x)")"
+    legacy_dir=""
+    [[ -n "$LEGACY_LEDGER_ROOT" ]] && legacy_dir="$(dirname "$(ledger_path "$1" x "$LEGACY_LEDGER_ROOT")")"
+  fi
+  [[ -d "$dir" ]] && dirs+=("$dir")
+  [[ -n "$legacy_dir" && "$legacy_dir" != "$dir" && -d "$legacy_dir" ]] && dirs+=("$legacy_dir")
+  (( ${#dirs[@]} > 0 )) || { echo "no history"; return 0; }
   data="$(while IFS= read -r f; do
     jq -c . "$f" || { echo "gate-ledger: cannot parse $f" >&2; exit 1; }
-  done < <(find "$dir" -name '*.history.jsonl' 2>/dev/null))"
+  done < <(find "${dirs[@]}" -name '*.history.jsonl' 2>/dev/null))"
   [[ -n "$data" ]] || { echo "no history"; return 0; }
   jq -rs '
     (["gate", "records", "not_clean", "findings"] | @tsv),

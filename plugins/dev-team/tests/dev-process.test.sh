@@ -10,6 +10,7 @@ DEFAULT="$PLUGIN/context/dev-process.default.md"
 HOOK="$PLUGIN/hooks/session-context.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+unset DEV_TEAM_HOME XDG_CONFIG_HOME
 
 pass=0
 fail=0
@@ -730,6 +731,118 @@ for file in "$DEFAULT" "$PLUGIN/templates/DEV_PROCESS.md" "$REPO_ROOT/DEV_PROCES
 done
 check "the default's Merge row does not claim the hook checks CI" \
   "$(grep '^| Merge |' "$DEFAULT" | grep -cF 'refuses it otherwise')" "0"
+
+# Generic global config path precedence: DEV_TEAM_HOME, else XDG_CONFIG_HOME/dev-team, else ~/.config/dev-team, then legacy ~/.claude/.
+gen_home="$TMP/gen-home"
+gen_xdg="$TMP/gen-xdg"
+gen_dth="$TMP/gen-dth"
+gen_dth_empty="$TMP/gen-dth-empty"
+mkdir -p "$gen_home/.config/dev-team" "$gen_home/.claude" "$gen_xdg/dev-team" "$gen_dth" "$gen_dth_empty"
+cat >"$gen_home/.claude/DEV_PROCESS.md" <<'MD'
+---
+tracker: legacy
+---
+
+## Tracker: legacy
+
+## Models
+
+### legacy-h
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| low | legacy-m | low | |
+MD
+cat >"$gen_home/.config/dev-team/DEV_PROCESS.md" <<'MD'
+---
+tracker: xdg-default
+---
+
+## Tracker: xdg-default
+
+## Models
+
+### xdg-def-h
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| low | xdg-def-m | medium | |
+MD
+cat >"$gen_xdg/dev-team/DEV_PROCESS.md" <<'MD'
+---
+tracker: xdg-custom
+---
+
+## Tracker: xdg-custom
+
+## Models
+
+### xdg-cust-h
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| low | xdg-cust-m | high | |
+MD
+cat >"$gen_dth/DEV_PROCESS.md" <<'MD'
+---
+tracker: dth
+---
+
+## Tracker: dth
+
+## Models
+
+### dth-h
+
+| Role | Model | Effort | Backend |
+| --- | --- | --- | --- |
+| low | dth-m | | pi |
+MD
+
+check "default ~/.config/dev-team/ wins over legacy ~/.claude/" \
+  "$(HOME="$gen_home" "$DP" path --repo "$bare")" "$gen_home/.config/dev-team/DEV_PROCESS.md"
+check "get reads default ~/.config/dev-team/" \
+  "$(HOME="$gen_home" "$DP" get tracker --repo "$bare")" "xdg-default"
+check "show reads default ~/.config/dev-team/" \
+  "$(HOME="$gen_home" "$DP" show tracker --repo "$bare")" "## Tracker: xdg-default"
+check "models-path reads default ~/.config/dev-team/" \
+  "$(HOME="$gen_home" "$DP" models-path --repo "$bare")" "$gen_home/.config/dev-team/DEV_PROCESS.md"
+check "models reads default ~/.config/dev-team/" \
+  "$(HOME="$gen_home" "$DP" models --harness xdg-def-h --repo "$bare" | head -1)" "### xdg-def-h"
+check "model reads default ~/.config/dev-team/" \
+  "$(HOME="$gen_home" "$DP" model xdg-def-h low --repo "$bare")" \
+  "$(printf 'model=xdg-def-m\neffort=medium\nbackend=xdg-def-h')"
+
+check "XDG_CONFIG_HOME overrides default ~/.config/dev-team/" \
+  "$(HOME="$gen_home" XDG_CONFIG_HOME="$gen_xdg" "$DP" path --repo "$bare")" "$gen_xdg/dev-team/DEV_PROCESS.md"
+check "XDG_CONFIG_HOME supplies models-path and model" \
+  "$(HOME="$gen_home" XDG_CONFIG_HOME="$gen_xdg" "$DP" models-path --repo "$bare")|$(HOME="$gen_home" XDG_CONFIG_HOME="$gen_xdg" "$DP" model xdg-cust-h low --repo "$bare" | head -1)" \
+  "$gen_xdg/dev-team/DEV_PROCESS.md|model=xdg-cust-m"
+check "empty XDG_CONFIG_HOME falls back to ~/.config/dev-team/" \
+  "$(HOME="$gen_home" XDG_CONFIG_HOME="" "$DP" path --repo "$bare")" "$gen_home/.config/dev-team/DEV_PROCESS.md"
+
+check "DEV_TEAM_HOME overrides XDG_CONFIG_HOME and legacy ~/.claude/" \
+  "$(HOME="$gen_home" XDG_CONFIG_HOME="$gen_xdg" DEV_TEAM_HOME="$gen_dth" "$DP" path --repo "$bare")" "$gen_dth/DEV_PROCESS.md"
+check "DEV_TEAM_HOME supplies get, show, models-path, models, and model" \
+  "$(HOME="$gen_home" DEV_TEAM_HOME="$gen_dth" "$DP" get tracker --repo "$bare")|$(HOME="$gen_home" DEV_TEAM_HOME="$gen_dth" "$DP" models-path --repo "$bare")|$(HOME="$gen_home" DEV_TEAM_HOME="$gen_dth" "$DP" model dth-h low --repo "$bare" | tr '\n' ',')" \
+  "dth|$gen_dth/DEV_PROCESS.md|model=dth-m,effort=,backend=pi,"
+check "DEV_TEAM_HOME isolates path from legacy ~/.claude/" \
+  "$(HOME="$gen_home" XDG_CONFIG_HOME="$gen_xdg" DEV_TEAM_HOME="$gen_dth_empty" "$DP" path --repo "$bare")" "$DEFAULT"
+check "DEV_TEAM_HOME isolates models-path from legacy ~/.claude/" \
+  "$(HOME="$gen_home" XDG_CONFIG_HOME="$gen_xdg" DEV_TEAM_HOME="$gen_dth_empty" "$DP" models-path --repo "$bare")" "$DEFAULT"
+check "empty DEV_TEAM_HOME falls through to XDG_CONFIG_HOME" \
+  "$(HOME="$gen_home" XDG_CONFIG_HOME="$gen_xdg" DEV_TEAM_HOME="" "$DP" path --repo "$bare")" "$gen_xdg/dev-team/DEV_PROCESS.md"
+
+gen_nomodels_home="$TMP/gen-nomodels-home"
+mkdir -p "$gen_nomodels_home/.config/dev-team" "$gen_nomodels_home/.claude"
+printf -- '---\ntracker: generic-only\n---\n\n## Tracker: generic\n' >"$gen_nomodels_home/.config/dev-team/DEV_PROCESS.md"
+cp "$gen_home/.claude/DEV_PROCESS.md" "$gen_nomodels_home/.claude/DEV_PROCESS.md"
+check "path uses generic file without ## Models" \
+  "$(HOME="$gen_nomodels_home" "$DP" path --repo "$bare")" "$gen_nomodels_home/.config/dev-team/DEV_PROCESS.md"
+check "models-path falls back to legacy ~/.claude/ when generic omits ## Models" \
+  "$(HOME="$gen_nomodels_home" "$DP" models-path --repo "$bare")" "$gen_nomodels_home/.claude/DEV_PROCESS.md"
+check "models reads legacy ~/.claude/ when generic omits ## Models" \
+  "$(HOME="$gen_nomodels_home" "$DP" models --harness legacy-h --repo "$bare" | head -1)" "### legacy-h"
 
 echo "$pass passed, $fail failed"
 (( fail == 0 ))

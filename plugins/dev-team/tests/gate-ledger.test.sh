@@ -9,7 +9,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home"
 mkdir -p "$HOME"
-unset GATE_LEDGER_GATES
+unset GATE_LEDGER_GATES DEV_TEAM_HOME XDG_CONFIG_HOME
 export GATE_LEDGER_ROOT="$TMP/root"
 
 pass=0
@@ -203,6 +203,72 @@ for bad_model in "opus@bogus" "opus@" "opus@HIGH" "opus@ULTRA" "opus@high " "/li
   check "invalid model '$bad_model' exits 2" \
     "$("$GL" record model/fmt 1 readme-writer PASS 0 hm1 "$bad_model" >/dev/null 2>&1; echo $?)" "2"
 done
+
+# Ledger root precedence and read-only legacy ~/.claude/gate-ledger fallback.
+p_home="$TMP/p-home"
+p_xdg="$TMP/p-xdg"
+p_dth="$TMP/p-dth"
+p_root="$TMP/p-root"
+mkdir -p "$p_home/.claude/gate-ledger" "$p_xdg" "$p_dth" "$p_root"
+unenv() { env -u GATE_LEDGER_ROOT -u DEV_TEAM_HOME -u XDG_CONFIG_HOME "$@"; }
+record_all_five() {
+  local g
+  for g in pr-reviewer code-health oss-reviewer security-review readme-writer; do
+    "$@" "$GL" record "$REPO_ARG" "$ID_ARG" "$g" PASS 0 "$HEAD_ARG" sonnet >/dev/null
+  done
+}
+
+# Seed legacy ledger and history directly via GATE_LEDGER_ROOT.
+REPO_ARG="leg/repo" ID_ARG="1" HEAD_ARG="hl1" record_all_five env GATE_LEDGER_ROOT="$p_home/.claude/gate-ledger"
+check "default record writes under ~/.config/dev-team/gate-ledger" \
+  "$(unenv HOME="$p_home" "$GL" record def/repo 1 pr-reviewer PASS 0 hd1 sonnet >/dev/null && test -f "$p_home/.config/dev-team/gate-ledger/def__repo/1.json" && echo yes || echo no)" "yes"
+check "XDG_CONFIG_HOME overrides default ledger root on record" \
+  "$(unenv HOME="$p_home" XDG_CONFIG_HOME="$p_xdg" "$GL" record xdg/repo 1 pr-reviewer PASS 0 hx1 sonnet >/dev/null && test -f "$p_xdg/dev-team/gate-ledger/xdg__repo/1.json" && echo yes || echo no)" "yes"
+check "DEV_TEAM_HOME overrides XDG_CONFIG_HOME on record" \
+  "$(unenv HOME="$p_home" XDG_CONFIG_HOME="$p_xdg" DEV_TEAM_HOME="$p_dth" "$GL" record dth/repo 1 pr-reviewer PASS 0 ht1 sonnet >/dev/null && test -f "$p_dth/gate-ledger/dth__repo/1.json" && echo yes || echo no)" "yes"
+check "GATE_LEDGER_ROOT overrides DEV_TEAM_HOME on record" \
+  "$(unenv HOME="$p_home" DEV_TEAM_HOME="$p_dth" GATE_LEDGER_ROOT="$p_root" "$GL" record gr/repo 1 pr-reviewer PASS 0 hg1 sonnet >/dev/null && test -f "$p_root/gr__repo/1.json" && echo yes || echo no)" "yes"
+
+check "legacy check falls back when overrides unset" \
+  "$(unenv HOME="$p_home" "$GL" check leg/repo 1 hl1 --repo-dir "$TMP" >/dev/null 2>&1; echo $?)" "0"
+check "legacy show falls back when overrides unset" \
+  "$(unenv HOME="$p_home" "$GL" show leg/repo 1 | jq -r .head)" "hl1"
+check "empty DEV_TEAM_HOME and GATE_LEDGER_ROOT still allow legacy fallback" \
+  "$(unenv HOME="$p_home" DEV_TEAM_HOME="" GATE_LEDGER_ROOT="" "$GL" check leg/repo 1 hl1 --repo-dir "$TMP" >/dev/null 2>&1; echo $?)" "0"
+check "DEV_TEAM_HOME isolates check from legacy ledger" \
+  "$(unenv HOME="$p_home" DEV_TEAM_HOME="$p_dth" "$GL" check leg/repo 1 hl1 --repo-dir "$TMP" >/dev/null 2>&1; echo $?)" "1"
+check "DEV_TEAM_HOME isolates show from legacy ledger" \
+  "$(unenv HOME="$p_home" DEV_TEAM_HOME="$p_dth" "$GL" show leg/repo 1 | grep -c "$p_dth/gate-ledger/leg__repo/1.json")" "1"
+check "DEV_TEAM_HOME isolates stats from legacy history" \
+  "$(unenv HOME="$p_home" DEV_TEAM_HOME="$p_dth" "$GL" stats leg/repo)" "no history"
+check "GATE_LEDGER_ROOT isolates check from legacy ledger" \
+  "$(unenv HOME="$p_home" GATE_LEDGER_ROOT="$p_root" "$GL" check leg/repo 1 hl1 --repo-dir "$TMP" >/dev/null 2>&1; echo $?)" "1"
+check "GATE_LEDGER_ROOT isolates stats from legacy history" \
+  "$(unenv HOME="$p_home" GATE_LEDGER_ROOT="$p_root" "$GL" stats leg/repo)" "no history"
+
+check "stats includes legacy history when canonical lacks it" \
+  "$(unenv HOME="$p_home" "$GL" stats leg/repo | grep -c "$(tab leg/repo 1 1 5 0)")" "1"
+unenv HOME="$p_home" "$GL" record leg/repo 2 code-health FAIL 2 hnew opus >/dev/null
+check "stats combines canonical and legacy histories" \
+  "$(unenv HOME="$p_home" "$GL" stats leg/repo | grep -cE '^leg/repo	(1	1	5	0|2	1	1	2)$')" "2"
+check "stats without repo-key combines canonical and legacy histories" \
+  "$(unenv HOME="$p_home" "$GL" stats | grep -cE '^(def/repo|leg/repo)	')" "3"
+
+# Canonical entry shadows legacy even when canonical is stale/failing; reset leaves legacy intact.
+unenv HOME="$p_home" "$GL" record leg/repo 1 pr-reviewer FAIL 1 hstale opus >/dev/null
+check "canonical ledger shadows legacy ledger on check" \
+  "$(unenv HOME="$p_home" "$GL" check leg/repo 1 hl1 --repo-dir "$TMP" 2>&1 | grep -c 'ledger head hstale')" "1"
+check "canonical ledger shadows legacy ledger on show" \
+  "$(unenv HOME="$p_home" "$GL" show leg/repo 1 | jq -r .head)" "hstale"
+unenv HOME="$p_home" "$GL" reset leg/repo 1 >/dev/null
+check "reset removes canonical ledger and leaves legacy ledger intact" \
+  "$(test ! -e "$p_home/.config/dev-team/gate-ledger/leg__repo/1.json" && test -f "$p_home/.claude/gate-ledger/leg__repo/1.json" && echo yes || echo no)" "yes"
+
+p_only_legacy="$TMP/p-only-legacy"
+mkdir -p "$p_only_legacy/.claude/gate-ledger"
+REPO_ARG="only/leg" ID_ARG="1" HEAD_ARG="hol1" record_all_five env GATE_LEDGER_ROOT="$p_only_legacy/.claude/gate-ledger"
+check "stats reads legacy when canonical root dir does not exist yet" \
+  "$(unenv HOME="$p_only_legacy" "$GL" stats | grep -c "$(tab only/leg 1 1 5 0)")" "1"
 
 echo "$pass passed, $fail failed"
 (( fail == 0 ))

@@ -8,8 +8,9 @@
 #   dev-process models-path [--repo <dir>]                          the file supplying `## Models`
 #   dev-process model <harness> <role> [--repo <dir>]               model, effort, and backend for one role
 #
-# Lookup: <repo>/DEV_PROCESS.md, then ~/.claude/DEV_PROCESS.md, then the plugin default. <repo> is
-# --repo, else $CLAUDE_PROJECT_DIR, else the cwd's git toplevel, else the cwd.
+# Lookup: <repo>/DEV_PROCESS.md, then $DEV_TEAM_HOME/DEV_PROCESS.md (when set and non-empty), else
+# ${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/DEV_PROCESS.md then ~/.claude/DEV_PROCESS.md, then the
+# plugin default. <repo> is --repo, else $CLAUDE_PROJECT_DIR, else the cwd's git toplevel, else the cwd.
 set -euo pipefail
 
 DEFAULT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/context/dev-process.default.md"
@@ -64,7 +65,13 @@ load_candidates() {
   CANDIDATES=()
   # A cloned repository could point a symlink anywhere, so the repo tier refuses one.
   [[ -f "$dir/DEV_PROCESS.md" && ! -L "$dir/DEV_PROCESS.md" ]] && CANDIDATES+=("$dir/DEV_PROCESS.md")
-  for f in "$HOME/.claude/DEV_PROCESS.md" "$DEFAULT"; do
+  local -a user_candidates=()
+  if [[ -n "${DEV_TEAM_HOME:-}" ]]; then
+    user_candidates+=("$DEV_TEAM_HOME/DEV_PROCESS.md")
+  else
+    user_candidates+=("${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/DEV_PROCESS.md" "$HOME/.claude/DEV_PROCESS.md")
+  fi
+  for f in "${user_candidates[@]}" "$DEFAULT"; do
     [[ -f "$f" ]] && CANDIDATES+=("$f")
   done
 }

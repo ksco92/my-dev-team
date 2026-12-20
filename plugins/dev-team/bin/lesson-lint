@@ -75,9 +75,9 @@ for file in "$@"; do
           fail(i, "ticket")
         if (lower ~ /claude-([a-z]+-)?[0-9]/ || lower ~ /(opus|sonnet|haiku|fable)[- ][0-9]/) fail(i, "model-id")
         rest = t
-        while (match(rest, /~\/\.claude\/[^[:space:]`'"'"'"),;]*/)) {
+        while (match(rest, /~\/(\.claude|\.config\/dev-team)\/[^[:space:]`'"'"'"),;]*/)) {
           p = substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH); sub(/[.:]+$/, "", p)
-          if (p !~ /^~\/\.claude\/(DEV_PROCESS\.md|gate-ledger|settings\.json|projects)(\/|$)/) { fail(i, "claude-path"); break }
+          if (p !~ /^~\/(\.claude\/(DEV_PROCESS\.md|gate-ledger|settings\.json|projects)|\.config\/dev-team\/(DEV_PROCESS\.md|gate-ledger|lesson-outbox\.md))(\/|$)/) { fail(i, "claude-path"); break }
         }
         if (lpadded ~ /[^a-z](added after|after observing|observed in|learned from)[^a-z]/ || padded ~ /[^A-Za-z]in PR[^A-Za-z-]/)
           fail(i, "incident")

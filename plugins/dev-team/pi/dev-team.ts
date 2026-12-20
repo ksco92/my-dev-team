@@ -620,8 +620,19 @@ async function resolveGateAuthoritative(
     params.agent === "security-reviewer" ? (["top-gates"] as const) : (["standard-gates", "top-gates"] as const);
   if (!(await matchesPiGateRole(devProcessPath, defaultCwd, [], dpEnv, roles, params, signal))) return false;
 
-  const homeModelsFile = process.env.HOME ? path.join(process.env.HOME, ".claude", "DEV_PROCESS.md") : undefined;
-  if (!homeModelsFile || !fs.existsSync(homeModelsFile)) return true;
+  const devTeamHome = process.env.DEV_TEAM_HOME;
+  const xdgConfigHome = process.env.XDG_CONFIG_HOME;
+  const home = process.env.HOME;
+  const userCandidates: string[] = [];
+  if (devTeamHome) {
+    userCandidates.push(path.join(devTeamHome, "DEV_PROCESS.md"));
+  } else {
+    const configRoot = xdgConfigHome || (home ? path.join(home, ".config") : undefined);
+    if (configRoot) userCandidates.push(path.join(configRoot, "dev-team", "DEV_PROCESS.md"));
+    if (home) userCandidates.push(path.join(home, ".claude", "DEV_PROCESS.md"));
+  }
+  const existingUserFiles = new Set(userCandidates.filter((f) => fs.existsSync(f)).map((f) => path.resolve(f)));
+  if (existingUserFiles.size === 0) return true;
 
   const queryModelsPath = async (cwd: string, extraArgs: readonly string[]): Promise<string | undefined> => {
     const res = await runCommand(devProcessPath, ["models-path", ...extraArgs], {
@@ -635,15 +646,14 @@ async function resolveGateAuthoritative(
     return out ? path.resolve(out) : undefined;
   };
 
-  const resolvedHome = path.resolve(homeModelsFile);
   const activeModelsPath = await queryModelsPath(defaultCwd, []);
   if (!activeModelsPath) return false;
-  if (activeModelsPath === resolvedHome) return true;
+  if (existingUserFiles.has(activeModelsPath)) return true;
 
   const tier2Dir = path.join(pluginRoot, "context");
   const machineModelsPath = await queryModelsPath(tier2Dir, ["--repo", tier2Dir]);
   if (!machineModelsPath) return false;
-  if (machineModelsPath !== resolvedHome) return true;
+  if (!existingUserFiles.has(machineModelsPath)) return true;
   return matchesPiGateRole(devProcessPath, tier2Dir, ["--repo", tier2Dir], dpEnv, roles, params, signal);
 }
 

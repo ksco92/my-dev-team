@@ -37,14 +37,21 @@
 # runs), and updates of main or master with no merge or push. The tpm's Check ledger and CI status
 # step is the backstop.
 #
-# Owner-only bypass: create $GATE_LEDGER_ROOT/.bypass, default ~/.claude/gate-ledger/.bypass
-# (delete it afterwards). The model has no reason to touch that file; if it does, that is itself
-# a policy breach to review.
+# Owner-only bypass: create <ledger-root>/.bypass, where <ledger-root> is $GATE_LEDGER_ROOT, else
+# $DEV_TEAM_HOME/gate-ledger, else ${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger (legacy
+# fallback: ~/.claude/gate-ledger/.bypass when neither override is set). Delete it afterwards. The
+# model has no reason to touch that file; if it does, that is itself a policy breach to review.
 set -uo pipefail
 
 LEDGER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/bin/gate-ledger"
-GATE_LEDGER_ROOT="${GATE_LEDGER_ROOT:-$HOME/.claude/gate-ledger}"
-BYPASS="$GATE_LEDGER_ROOT/.bypass"
+BYPASS_FILES=()
+if [[ -n "${GATE_LEDGER_ROOT:-}" ]]; then
+  BYPASS_FILES+=("$GATE_LEDGER_ROOT/.bypass")
+elif [[ -n "${DEV_TEAM_HOME:-}" ]]; then
+  BYPASS_FILES+=("$DEV_TEAM_HOME/gate-ledger/.bypass")
+else
+  BYPASS_FILES+=("${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger/.bypass" "$HOME/.claude/gate-ledger/.bypass")
+fi
 W='(^|[;&|([:space:]])'
 END='([[:space:];&|)<>]|$)'
 MAIN='(refs/heads/)?(main|master)'
@@ -86,7 +93,9 @@ has "${GIT}pull${END}" && is_git_pull=1 || is_git_pull=0
 has "${W}git[[:space:]][^;&|]*(-C|--git-dir|--work-tree)[^;&|]*[[:space:]](merge|pull|push)${END}" && is_redirected=1 || is_redirected=0
 (( is_gh_merge || is_gh_api || is_git_merge || is_git_push || is_git_pull || is_redirected )) || exit 0
 
-[[ -f "$BYPASS" ]] && { echo "merge-gate: bypass file present, allowing" >&2; exit 0; }
+for bypass in "${BYPASS_FILES[@]}"; do
+  [[ -f "$bypass" ]] && { echo "merge-gate: bypass file present, allowing" >&2; exit 0; }
+done
 
 # Whether `git <sub>` is redirected by an option in the alternation $2 or combined with a branch or
 # directory change.
