@@ -54,9 +54,9 @@ If run with `--severity=blockers-only`, suppress INFO findings and report only B
 
 Before reviewing, read:
 
-1. **`<repo>/CLAUDE.md`** if present — project conventions and documented exemptions.
-2. **`<repo>/.gitignore`** — to distinguish intentionally tracked files from leaks.
-3. **`<repo>/pyproject.toml` / `package.json` / `Cargo.toml` / etc.** — declared license and
+1. **`<repo>/CLAUDE.md`** if present: project conventions and documented exemptions.
+2. **`<repo>/.gitignore`**: to distinguish intentionally tracked files from leaks.
+3. **`<repo>/pyproject.toml` / `package.json` / `Cargo.toml` / etc.**: declared license and
    dependencies.
 4. **`${CLAUDE_PLUGIN_ROOT}/context/<stack>-coding-guide.md`** for each stack the diff touches.
 
