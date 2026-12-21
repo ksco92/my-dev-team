@@ -87,7 +87,8 @@ tracker-less.
   reviewer PASS is necessary, never sufficient. Owner-only bypass: `<ledger-root>/.bypass`
   (`$GATE_LEDGER_ROOT`, else `$DEV_TEAM_HOME/gate-ledger`, else
   `${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger`; non-absolute overrides ignored; legacy
-  `~/.claude/gate-ledger/.bypass` when neither is absolute).
+  `~/.claude/gate-ledger/.bypass` when neither `$GATE_LEDGER_ROOT` nor `$DEV_TEAM_HOME` is
+  absolute).
 - Every finding from every gate is fixed, never waived; an item a gate lists as unreproduced
   (`reviewer-baseline.md`) is filed, not fixed. Tier-escalation first; the user only when a finding
   survives three attempts at the top tier (`high`), a gate returns BLOCKED, or two findings

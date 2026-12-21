@@ -39,7 +39,7 @@
 #
 # Owner-only bypass: create <ledger-root>/.bypass, where <ledger-root> is $GATE_LEDGER_ROOT, else
 # $DEV_TEAM_HOME/gate-ledger, else ${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger (non-absolute
-# overrides ignored; legacy fallback: ~/.claude/gate-ledger/.bypass when neither is absolute). Delete it afterwards. The
+# overrides ignored; legacy fallback: ~/.claude/gate-ledger/.bypass when neither $GATE_LEDGER_ROOT nor $DEV_TEAM_HOME is absolute). Delete it afterwards. The
 # model has no reason to touch that file; if it does, that is itself a policy breach to review.
 set -uo pipefail
 
