@@ -12,15 +12,16 @@ The first match wins, and the winning file is used whole; process sections never
 The optional `## Models` section inherits independently at section level: if the repository's
 `DEV_PROCESS.md` omits an unfenced `## Models` section, resolve `## Models` from
 `${DEV_TEAM_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/dev-team}/DEV_PROCESS.md`
-(`~/.config/dev-team/DEV_PROCESS.md` by default; legacy fallback `~/.claude/DEV_PROCESS.md` when
-`DEV_TEAM_HOME` is unset, empty, or relative), then
+(`~/.config/dev-team/DEV_PROCESS.md` by default; non-absolute overrides ignored; legacy fallback
+`~/.claude/DEV_PROCESS.md` when `DEV_TEAM_HOME` is unset, empty, or relative), then
 `${CLAUDE_PLUGIN_ROOT}/context/dev-process.default.md`. A symlinked `DEV_PROCESS.md` at the
 repository root is ignored for both process and model resolution.
 
 1. An instruction given in the session.
 2. `DEV_PROCESS.md` at the repository root.
-3. `${DEV_TEAM_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/dev-team}/DEV_PROCESS.md` (legacy fallback:
-   `~/.claude/DEV_PROCESS.md` when `DEV_TEAM_HOME` is unset, empty, or relative).
+3. `${DEV_TEAM_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/dev-team}/DEV_PROCESS.md` (non-absolute
+   overrides ignored; legacy fallback: `~/.claude/DEV_PROCESS.md` when `DEV_TEAM_HOME` is unset,
+   empty, or relative).
 4. The plugin default, `${CLAUDE_PLUGIN_ROOT}/context/dev-process.default.md`.
 
 `${CLAUDE_PLUGIN_ROOT}/bin/dev-process path` prints the file tiers 2 to 4 resolve to,
