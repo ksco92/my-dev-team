@@ -397,9 +397,25 @@ check "malformed hooks.json refusal writes no agents" "$(test -e "$bad_hooks_hom
 
 bad_type_home="$TMP/bad-type-home"
 mkdir -p "$bad_type_home"
-echo '{"hooks":{"PreToolUse":"not-a-list"}}' >"$bad_type_home/hooks.json"
-"$INSTALLER" --source "$PLUGIN" --codex-home "$bad_type_home" --skip-plugin >/dev/null 2>&1
-check "install refuses invalid hooks.json event type" "$?" "2"
+for bad_case in \
+  "non-object root|expected top-level JSON object|[]" \
+  "non-object hooks|expected 'hooks' object|{\"hooks\":[]}" \
+  "non-list event array|expected 'PreToolUse' array|{\"hooks\":{\"PreToolUse\":\"not-a-list\"}}" \
+  "non-dict event group|expected object entries in 'PreToolUse' in|{\"hooks\":{\"PreToolUse\":[\"not-a-dict\"]}}" \
+  "non-list group.hooks|expected object entries in 'PreToolUse.hooks'|{\"hooks\":{\"PreToolUse\":[{\"hooks\":\"not-a-list\"}]}}" \
+  "non-dict group.hooks item|expected object entries in 'PreToolUse.hooks'|{\"hooks\":{\"PreToolUse\":[{\"hooks\":[\"not-a-dict\"]}]}}"; do
+  label="${bad_case%%|*}"
+  rest="${bad_case#*|}"
+  expected_msg="${rest%%|*}"
+  payload="${rest#*|}"
+  rm -rf "$bad_type_home/agents" "$bad_type_home/.dev-team-codex-manifest.json"
+  printf '%s\n' "$payload" >"$bad_type_home/hooks.json"
+  "$INSTALLER" --source "$PLUGIN" --codex-home "$bad_type_home" --skip-plugin >/dev/null 2>"$err_file"
+  check "install refuses hooks.json $label with exit 2" "$?" "2"
+  check "hooks.json $label writes expected error without traceback" \
+    "$(grep -Fq "$expected_msg" "$err_file" && ! grep -q 'Traceback' "$err_file" && echo yes || echo no)" "yes"
+  check "hooks.json $label refusal writes no agents" "$(test -e "$bad_type_home/agents" && echo yes || echo no)" "no"
+done
 
 unmanaged_home="$TMP/unmanaged-home"
 mkdir -p "$unmanaged_home"
@@ -526,9 +542,69 @@ check "install resolves stub codex binary via CODEX_BIN env" "$?" "0"
 CODEX_BIN="$stub_codex" "$INSTALLER" --uninstall --codex-home "$env_plug_home" >/dev/null
 check "uninstall resolves stub codex binary via CODEX_BIN env" "$?" "0"
 
-# Missing codex binary without --skip-plugin exits 2.
-"$INSTALLER" --source "$stub_src" --codex-home "$TMP/no-bin-home" --codex-bin "$TMP/missing-codex" >/dev/null 2>&1
+# Missing or non-executable codex binary guards via --codex-bin, CODEX_BIN, and PATH.
+non_exec_codex="$TMP/non-exec-codex"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$non_exec_codex"
+chmod 0644 "$non_exec_codex"
+
+"$INSTALLER" --source "$stub_src" --codex-home "$TMP/no-bin-home" --codex-bin "$TMP/missing-codex" >/dev/null 2>"$err_file"
 check "install exits 2 when explicit --codex-bin is missing" "$?" "2"
+check "missing --codex-bin error names not executable" "$(grep -c 'codex binary is not executable' "$err_file")" "1"
+
+"$INSTALLER" --source "$stub_src" --codex-home "$TMP/nonexec-arg-home" --codex-bin "$non_exec_codex" >/dev/null 2>"$err_file"
+check "install exits 2 when explicit --codex-bin is non-executable" "$?" "2"
+check "non-executable --codex-bin error names not executable" "$(grep -c 'codex binary is not executable' "$err_file")" "1"
+
+CODEX_BIN="$TMP/missing-codex" "$INSTALLER" --source "$stub_src" --codex-home "$TMP/missing-env-home" >/dev/null 2>"$err_file"
+check "install exits 2 when CODEX_BIN is missing" "$?" "2"
+check "missing CODEX_BIN error names CODEX_BIN" "$(grep -c 'CODEX_BIN is not executable' "$err_file")" "1"
+
+CODEX_BIN="$non_exec_codex" "$INSTALLER" --source "$stub_src" --codex-home "$TMP/nonexec-env-home" >/dev/null 2>"$err_file"
+check "install exits 2 when CODEX_BIN is non-executable" "$?" "2"
+check "non-executable CODEX_BIN error names CODEX_BIN" "$(grep -c 'CODEX_BIN is not executable' "$err_file")" "1"
+
+path_bin_dir="$TMP/path-codex-bin"
+mkdir -p "$path_bin_dir"
+cp "$stub_codex" "$path_bin_dir/codex"
+chmod +x "$path_bin_dir/codex"
+path_plug_home="$TMP/codex-home-path-bin"
+PATH="$path_bin_dir:$PATH" "$INSTALLER" --source "$stub_src" --codex-home "$path_plug_home" >/dev/null
+check "install resolves executable codex binary via PATH" "$?" "0"
+PATH="$path_bin_dir:$PATH" "$INSTALLER" --uninstall --codex-home "$path_plug_home" >/dev/null
+check "uninstall resolves executable codex binary via PATH" "$?" "0"
+
+# Inject absent MACOS_CODEX_BIN so missing-PATH fallback is deterministic across macOS hosts.
+missing_path_res="$(python3 - "$INSTALLER" "$stub_src" "$TMP" <<'PY'
+import importlib.machinery, importlib.util, io, os, sys
+from contextlib import redirect_stderr
+from pathlib import Path
+
+installer_path, src_dir, tmp_dir = sys.argv[1:]
+loader = importlib.machinery.SourceFileLoader("install_codex_mod", installer_path)
+spec = importlib.util.spec_from_loader("install_codex_mod", loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+
+mod.MACOS_CODEX_BIN = Path(tmp_dir) / "absent-app-codex"
+no_codex_dir = Path(tmp_dir) / "nonexec-path-bin"
+no_codex_dir.mkdir(exist_ok=True)
+(no_codex_dir / "codex").write_text("#!/bin/sh\nexit 0\n")
+(no_codex_dir / "codex").chmod(0o644)
+
+orig_path = os.environ.get("PATH", "")
+os.environ.pop("CODEX_BIN", None)
+os.environ["PATH"] = str(no_codex_dir)
+try:
+    buf = io.StringIO()
+    with redirect_stderr(buf):
+        rc = mod.main(["--source", src_dir, "--codex-home", str(Path(tmp_dir) / "no-path-home")])
+    err = buf.getvalue()
+    print(f"{rc}:{'codex binary not found' in err}")
+finally:
+    os.environ["PATH"] = orig_path
+PY
+)"
+check "install exits 2 and reports missing codex when PATH and fallback lack executable" "$missing_path_res" "2:True"
 
 # Missing Codex plugin manifests without --skip-plugin exits 2 with actionable hint.
 rm -f "$stub_src/.codex-plugin/plugin.json"

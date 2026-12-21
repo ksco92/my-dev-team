@@ -982,6 +982,101 @@ check "shebang shell script does not trigger Python CH004" \
 check "non-script extensionless, suffixed, and unrecognized shebang files stay skipped" \
   "$(grep -cE '^(NOTICE|Makefile|Dockerfile|PLAIN|bin/(notes\.txt|ruby_tool|empty_shebang|env_only|bad_env|bad_dd|bad_unicode_ver)):' <<<"$shebang_out")" "0"
 
+# AI004 (README AI-slop prose) and AI006 (tracked build/cache artifacts): positive and negative
+hygiene_repo="$TMP/hygiene-guards"
+mkdir -p "$hygiene_repo/docs" "$hygiene_repo/src"
+git_clean "$hygiene_repo" init -q -b main
+cp "$ext_repo/LICENSE" "$hygiene_repo/LICENSE"
+cat >"$hygiene_repo/README.md" <<'MD'
+# Hygiene Demo
+
+Use `delve` in inline code without triggering the prose rule.
+
+```text
+tapestry and vibrant inside a fenced block stay ignored.
+```
+MD
+cat >"$hygiene_repo/docs/guide.md" <<'MD'
+# Guide
+
+This non-README page mentions delve and seamless without triggering AI004.
+MD
+cat >"$hygiene_repo/src/cache_helper.py" <<'PY'
+"""Clean helper."""
+
+
+def run() -> int:
+    """Return zero."""
+    return 0
+PY
+cat >"$hygiene_repo/docs/coverage_notes.md" <<'MD'
+# Coverage Notes
+
+Notes on coverage without tracked build artifacts.
+MD
+git_clean "$hygiene_repo" add -A
+git_clean "$hygiene_repo" commit -q -m "clean hygiene baseline"
+mkdir -p "$hygiene_repo/htmlcov"
+printf '<html>untracked</html>\n' >"$hygiene_repo/htmlcov/untracked.html"
+hygiene_clean_out="$("$SCAN" --scope=full --repo "$hygiene_repo" 2>&1)"
+check "AI004 ignores inline code, fenced blocks, and non-README markdown" \
+  "$(grep -c '\[AI004\]' <<<"$hygiene_clean_out")" "0"
+check "AI006 ignores untracked artifacts and clean source names" \
+  "$(grep -c '\[AI006\]' <<<"$hygiene_clean_out")" "0"
+
+git_clean "$hygiene_repo" checkout -q -b feat/ai004-ai006
+cat >>"$hygiene_repo/README.md" <<'MD'
+
+A seamless integration across the codebase.
+MD
+mkdir -p "$hygiene_repo/src/__pycache__" "$hygiene_repo/node_modules/pkg"
+printf 'compiled\n' >"$hygiene_repo/src/__pycache__/mod.cpython-312.pyc"
+printf 'module.exports = {};\n' >"$hygiene_repo/node_modules/pkg/index.js"
+printf '<html>tracked</html>\n' >"$hygiene_repo/htmlcov/index.html"
+git_clean "$hygiene_repo" add -f README.md src/__pycache__/mod.cpython-312.pyc node_modules/pkg/index.js htmlcov/index.html
+git_clean "$hygiene_repo" commit -q -m "add AI004 and AI006 violations"
+hygiene_bad_out="$("$SCAN" --scope=diff --base main --repo "$hygiene_repo" 2>&1)"
+check "AI004 flags AI-slop vocabulary in README prose" \
+  "$(grep -c '^README\.md:.*\[AI004\] (INFO)' <<<"$hygiene_bad_out")" "1"
+check "AI006 flags tracked __pycache__, node_modules, and htmlcov artifacts" \
+  "$(grep -c '\[AI006\] (HIGH)' <<<"$hygiene_bad_out")" "3"
+
+# Malformed SPDX expression parser guards (unclosed paren, unexpected operator, missing exception)
+spdx_repo="$TMP/spdx-guards"
+mkdir -p "$spdx_repo"
+git_clean "$spdx_repo" init -q -b main
+cp "$ext_repo/LICENSE" "$spdx_repo/LICENSE"
+cat >"$spdx_repo/README.md" <<'MD'
+# SPDX Demo
+
+Clean intro.
+MD
+cat >"$spdx_repo/package.json" <<'JSON'
+{
+  "name": "spdx-demo",
+  "version": "1.0.0",
+  "license": "(MIT WITH Classpath-exception-2.0)"
+}
+JSON
+git_clean "$spdx_repo" add -A
+git_clean "$spdx_repo" commit -q -m "valid compound spdx"
+spdx_ok_out="$("$SCAN" --scope=full --repo "$spdx_repo" 2>&1)"
+check "valid parenthesized WITH expression passes DOC003" \
+  "$(grep -c '\[DOC003\]' <<<"$spdx_ok_out")" "0"
+
+for bad_spdx in "(MIT foo" "(MIT" "OR OR MIT" "MIT WITH )" "MIT WITH"; do
+  python3 - "$spdx_repo/package.json" "$bad_spdx" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+p.write_text(json.dumps({"name": "spdx-demo", "version": "1.0.0", "license": sys.argv[2]}, indent=2) + "\n")
+PY
+  git_clean "$spdx_repo" add package.json
+  git_clean "$spdx_repo" commit -q -m "test bad spdx"
+  spdx_bad_out="$("$SCAN" --scope=full --repo "$spdx_repo" 2>&1)"
+  check "malformed SPDX '$bad_spdx' triggers DOC003" \
+    "$(grep -c '^package\.json:.*\[DOC003\] (BLOCKER)' <<<"$spdx_bad_out")" "1"
+done
+
 # Invalid repo exits 2
 "$SCAN" --repo "$TMP/missing" >/dev/null 2>&1
 check "missing repo exits 2" "$?" "2"

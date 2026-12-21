@@ -186,6 +186,23 @@ chmod +x "$BROKEN_PLUGIN/hooks/session-context.sh"
 MISSING_HOOK_PLUGIN="$TMP/missing-hook-plugin"
 mkdir -p "$MISSING_HOOK_PLUGIN/hooks"
 
+# Plugin dirs for hook spawn-failure, hook timeout, and missing agent definition checks.
+SPAWN_ERR_HOOK_PLUGIN="$TMP/spawn-err-hook-plugin"
+mkdir -p "$SPAWN_ERR_HOOK_PLUGIN/hooks"
+printf '#!/nonexistent-hook-interpreter\n' >"$SPAWN_ERR_HOOK_PLUGIN/hooks/merge-gate.sh"
+chmod +x "$SPAWN_ERR_HOOK_PLUGIN/hooks/merge-gate.sh"
+ln -s "$PLUGIN/hooks/attribution-guard.sh" "$SPAWN_ERR_HOOK_PLUGIN/hooks/attribution-guard.sh"
+
+TIMEOUT_HOOK_PLUGIN="$TMP/timeout-hook-plugin"
+mkdir -p "$TIMEOUT_HOOK_PLUGIN/hooks"
+printf '#!/usr/bin/env bash\nsleep 5\n' >"$TIMEOUT_HOOK_PLUGIN/hooks/merge-gate.sh"
+chmod +x "$TIMEOUT_HOOK_PLUGIN/hooks/merge-gate.sh"
+ln -s "$PLUGIN/hooks/attribution-guard.sh" "$TIMEOUT_HOOK_PLUGIN/hooks/attribution-guard.sh"
+
+MISSING_AGENT_PLUGIN="$TMP/missing-agent-plugin"
+mkdir -p "$MISSING_AGENT_PLUGIN/agents"
+ln -s "$PLUGIN/hooks" "$MISSING_AGENT_PLUGIN/hooks"
+
 # Plugin dirs with missing, failing, and malformed bin/dev-process for fail-closed gate checks.
 MISSING_DP_PLUGIN="$TMP/missing-dp-plugin"
 mkdir -p "$MISSING_DP_PLUGIN"
@@ -247,6 +264,9 @@ const {
   COUNT_FILE,
   BROKEN_PLUGIN,
   MISSING_HOOK_PLUGIN,
+  SPAWN_ERR_HOOK_PLUGIN,
+  TIMEOUT_HOOK_PLUGIN,
+  MISSING_AGENT_PLUGIN,
   MISSING_DP_PLUGIN,
   BROKEN_DP_PLUGIN,
   MALFORMED_DP_PLUGIN,
@@ -473,6 +493,32 @@ await test("tool_call fails closed when hook script is missing", async () => {
   assert.ok(res.reason.includes("not executable"));
 });
 
+await test("tool_call fails closed on hook spawn failure", async () => {
+  const { handlers } = createHarness({ pluginRoot: SPAWN_ERR_HOOK_PLUGIN });
+  const res = await handlers.get("tool_call")(
+    { toolName: "bash", input: { command: "git status" } },
+    { cwd: TEST_REPO },
+  );
+  assert.equal(res?.block, true);
+  assert.ok(res.reason.includes("failed to execute merge-gate.sh"));
+});
+
+await test("tool_call fails closed on hook timeout", async () => {
+  const { handlers } = createHarness({ pluginRoot: TIMEOUT_HOOK_PLUGIN });
+  const origSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => origSetTimeout(fn, typeof ms === "number" && ms >= 10_000 ? 20 : ms, ...args);
+  try {
+    const res = await handlers.get("tool_call")(
+      { toolName: "bash", input: { command: "git status" } },
+      { cwd: TEST_REPO },
+    );
+    assert.equal(res?.block, true);
+    assert.ok(res.reason.includes("merge-gate.sh timed out after 60s."));
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+  }
+});
+
 // --- run_agent validation ---
 const callAgent = (params, signal, sessionCwd = TEST_REPO) =>
   runAgent.execute("call-1", params, signal, undefined, { cwd: sessionCwd });
@@ -510,6 +556,15 @@ await test("run_agent rejects invalid timeoutSeconds", async () => {
   }
 });
 
+await test("run_agent rejects empty, whitespace, or non-string cwd", async () => {
+  for (const badCwd of ["", "   ", 123]) {
+    await assert.rejects(
+      () => callAgent({ agent: "implementer", prompt: "do work", cwd: badCwd }),
+      /cwd must be an existing directory path/,
+    );
+  }
+});
+
 await test("run_agent rejects non-existent or non-directory cwd", async () => {
   await assert.rejects(
     () => callAgent({ agent: "implementer", prompt: "do work", cwd: path.join(TMP, "does-not-exist") }),
@@ -520,6 +575,23 @@ await test("run_agent rejects non-existent or non-directory cwd", async () => {
   await assert.rejects(
     () => callAgent({ agent: "implementer", prompt: "do work", cwd: filePath }),
     /cwd is not a directory/,
+  );
+});
+
+await test("run_agent rejects empty, whitespace, or non-string model id", async () => {
+  for (const badModel of ["", "   ", 123]) {
+    await assert.rejects(
+      () => callAgent({ agent: "implementer", backend: "pi", prompt: "do work", model: badModel }),
+      /model must be a non-empty string/,
+    );
+  }
+});
+
+await test("run_agent rejects missing agent definition file", async () => {
+  const { tools } = createHarness({ pluginRoot: MISSING_AGENT_PLUGIN });
+  await assert.rejects(
+    () => tools.get("run_agent").execute("missing-agent-1", { agent: "researcher", prompt: "hi" }, undefined, undefined, { cwd: TEST_REPO }),
+    /agent definition not found/,
   );
 });
 
@@ -2032,6 +2104,9 @@ node_out="$(
   COUNT_FILE="$COUNT_FILE" \
   BROKEN_PLUGIN="$BROKEN_PLUGIN" \
   MISSING_HOOK_PLUGIN="$MISSING_HOOK_PLUGIN" \
+  SPAWN_ERR_HOOK_PLUGIN="$SPAWN_ERR_HOOK_PLUGIN" \
+  TIMEOUT_HOOK_PLUGIN="$TIMEOUT_HOOK_PLUGIN" \
+  MISSING_AGENT_PLUGIN="$MISSING_AGENT_PLUGIN" \
   MISSING_DP_PLUGIN="$MISSING_DP_PLUGIN" \
   BROKEN_DP_PLUGIN="$BROKEN_DP_PLUGIN" \
   MALFORMED_DP_PLUGIN="$MALFORMED_DP_PLUGIN" \
