@@ -1042,37 +1042,14 @@ check "AI006 flags tracked __pycache__, node_modules, and htmlcov artifacts" \
   "$(grep -c '\[AI006\] (HIGH)' <<<"$hygiene_bad_out")" "3"
 
 # Malformed SPDX expression parser guards (unclosed paren, unexpected operator, missing exception)
-spdx_repo="$TMP/spdx-guards"
-mkdir -p "$spdx_repo"
-git_clean "$spdx_repo" init -q -b main
-cp "$ext_repo/LICENSE" "$spdx_repo/LICENSE"
-cat >"$spdx_repo/README.md" <<'MD'
-# SPDX Demo
-
-Clean intro.
-MD
-cat >"$spdx_repo/package.json" <<'JSON'
-{
-  "name": "spdx-demo",
-  "version": "1.0.0",
-  "license": "(MIT WITH Classpath-exception-2.0)"
-}
-JSON
-git_clean "$spdx_repo" add -A
-git_clean "$spdx_repo" commit -q -m "valid compound spdx"
-spdx_ok_out="$("$SCAN" --scope=full --repo "$spdx_repo" 2>&1)"
+jq -n '{name:"trail",version:"1.0.0",license:"(MIT WITH Classpath-exception-2.0)"}' >"$trail_repo/package.json"
+spdx_ok_out="$("$SCAN" --scope=full --repo "$trail_repo" 2>&1)"
 check "valid parenthesized WITH expression passes DOC003" \
   "$(grep -c '\[DOC003\]' <<<"$spdx_ok_out")" "0"
 
 for bad_spdx in "(MIT foo" "(MIT" "OR OR MIT" "MIT WITH )" "MIT WITH"; do
-  python3 - "$spdx_repo/package.json" "$bad_spdx" <<'PY'
-import json, pathlib, sys
-p = pathlib.Path(sys.argv[1])
-p.write_text(json.dumps({"name": "spdx-demo", "version": "1.0.0", "license": sys.argv[2]}, indent=2) + "\n")
-PY
-  git_clean "$spdx_repo" add package.json
-  git_clean "$spdx_repo" commit -q -m "test bad spdx"
-  spdx_bad_out="$("$SCAN" --scope=full --repo "$spdx_repo" 2>&1)"
+  jq -n --arg lic "$bad_spdx" '{name:"trail",version:"1.0.0",license:$lic}' >"$trail_repo/package.json"
+  spdx_bad_out="$("$SCAN" --scope=full --repo "$trail_repo" 2>&1)"
   check "malformed SPDX '$bad_spdx' triggers DOC003" \
     "$(grep -c '^package\.json:.*\[DOC003\] (BLOCKER)' <<<"$spdx_bad_out")" "1"
 done

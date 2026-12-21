@@ -402,7 +402,7 @@ for bad_case in \
   "non-object hooks|expected 'hooks' object|{\"hooks\":[]}" \
   "non-list event array|expected 'PreToolUse' array|{\"hooks\":{\"PreToolUse\":\"not-a-list\"}}" \
   "non-dict event group|expected object entries in 'PreToolUse' in|{\"hooks\":{\"PreToolUse\":[\"not-a-dict\"]}}" \
-  "non-list group.hooks|expected object entries in 'PreToolUse.hooks'|{\"hooks\":{\"PreToolUse\":[{\"hooks\":\"not-a-list\"}]}}" \
+  "non-list group.hooks|expected object entries in 'PreToolUse.hooks'|{\"hooks\":{\"PreToolUse\":[{\"hooks\":{}}]}}" \
   "non-dict group.hooks item|expected object entries in 'PreToolUse.hooks'|{\"hooks\":{\"PreToolUse\":[{\"hooks\":[\"not-a-dict\"]}]}}"; do
   label="${bad_case%%|*}"
   rest="${bad_case#*|}"
@@ -546,6 +546,9 @@ check "uninstall resolves stub codex binary via CODEX_BIN env" "$?" "0"
 non_exec_codex="$TMP/non-exec-codex"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$non_exec_codex"
 chmod 0644 "$non_exec_codex"
+dir_codex="$TMP/dir-codex"
+mkdir -p "$dir_codex"
+chmod 0755 "$dir_codex"
 
 "$INSTALLER" --source "$stub_src" --codex-home "$TMP/no-bin-home" --codex-bin "$TMP/missing-codex" >/dev/null 2>"$err_file"
 check "install exits 2 when explicit --codex-bin is missing" "$?" "2"
@@ -555,6 +558,10 @@ check "missing --codex-bin error names not executable" "$(grep -c 'codex binary 
 check "install exits 2 when explicit --codex-bin is non-executable" "$?" "2"
 check "non-executable --codex-bin error names not executable" "$(grep -c 'codex binary is not executable' "$err_file")" "1"
 
+"$INSTALLER" --source "$stub_src" --codex-home "$TMP/dir-arg-home" --codex-bin "$dir_codex" >/dev/null 2>"$err_file"
+check "install exits 2 when explicit --codex-bin is a directory" "$?" "2"
+check "directory --codex-bin error names not executable" "$(grep -c 'codex binary is not executable' "$err_file")" "1"
+
 CODEX_BIN="$TMP/missing-codex" "$INSTALLER" --source "$stub_src" --codex-home "$TMP/missing-env-home" >/dev/null 2>"$err_file"
 check "install exits 2 when CODEX_BIN is missing" "$?" "2"
 check "missing CODEX_BIN error names CODEX_BIN" "$(grep -c 'CODEX_BIN is not executable' "$err_file")" "1"
@@ -562,6 +569,10 @@ check "missing CODEX_BIN error names CODEX_BIN" "$(grep -c 'CODEX_BIN is not exe
 CODEX_BIN="$non_exec_codex" "$INSTALLER" --source "$stub_src" --codex-home "$TMP/nonexec-env-home" >/dev/null 2>"$err_file"
 check "install exits 2 when CODEX_BIN is non-executable" "$?" "2"
 check "non-executable CODEX_BIN error names CODEX_BIN" "$(grep -c 'CODEX_BIN is not executable' "$err_file")" "1"
+
+CODEX_BIN="$dir_codex" "$INSTALLER" --source "$stub_src" --codex-home "$TMP/dir-env-home" >/dev/null 2>"$err_file"
+check "install exits 2 when CODEX_BIN is a directory" "$?" "2"
+check "directory CODEX_BIN error names CODEX_BIN" "$(grep -c 'CODEX_BIN is not executable' "$err_file")" "1"
 
 path_bin_dir="$TMP/path-codex-bin"
 mkdir -p "$path_bin_dir"

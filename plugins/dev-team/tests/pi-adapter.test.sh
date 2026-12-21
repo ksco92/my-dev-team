@@ -191,17 +191,14 @@ SPAWN_ERR_HOOK_PLUGIN="$TMP/spawn-err-hook-plugin"
 mkdir -p "$SPAWN_ERR_HOOK_PLUGIN/hooks"
 printf '#!/nonexistent-hook-interpreter\n' >"$SPAWN_ERR_HOOK_PLUGIN/hooks/merge-gate.sh"
 chmod +x "$SPAWN_ERR_HOOK_PLUGIN/hooks/merge-gate.sh"
-ln -s "$PLUGIN/hooks/attribution-guard.sh" "$SPAWN_ERR_HOOK_PLUGIN/hooks/attribution-guard.sh"
 
 TIMEOUT_HOOK_PLUGIN="$TMP/timeout-hook-plugin"
 mkdir -p "$TIMEOUT_HOOK_PLUGIN/hooks"
 printf '#!/usr/bin/env bash\nsleep 5\n' >"$TIMEOUT_HOOK_PLUGIN/hooks/merge-gate.sh"
 chmod +x "$TIMEOUT_HOOK_PLUGIN/hooks/merge-gate.sh"
-ln -s "$PLUGIN/hooks/attribution-guard.sh" "$TIMEOUT_HOOK_PLUGIN/hooks/attribution-guard.sh"
 
 MISSING_AGENT_PLUGIN="$TMP/missing-agent-plugin"
 mkdir -p "$MISSING_AGENT_PLUGIN/agents"
-ln -s "$PLUGIN/hooks" "$MISSING_AGENT_PLUGIN/hooks"
 
 # Plugin dirs with missing, failing, and malformed bin/dev-process for fail-closed gate checks.
 MISSING_DP_PLUGIN="$TMP/missing-dp-plugin"

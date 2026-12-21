@@ -81,15 +81,15 @@ check "non-string CommandLine fails closed" "$(jq -r .decision <<<"$out")" "deny
 
 out="$("$ADAPTER" merge-gate <<<"not-valid-json")"
 check "malformed JSON on PreToolUse fails closed" "$(jq -r .decision <<<"$out")" "deny"
-check "malformed JSON deny emits line-41 reason" "$(jq -r '.reason | contains("invalid or empty JSON payload")' <<<"$out")" "true"
+check "malformed JSON deny emits invalid-or-empty payload reason" "$(jq -r '.reason | contains("invalid or empty JSON payload")' <<<"$out")" "true"
 
 out="$("$ADAPTER" merge-gate </dev/null)"
 check "empty stdin on PreToolUse fails closed" "$(jq -r .decision <<<"$out")" "deny"
-check "empty stdin deny emits line-41 reason" "$(jq -r '.reason | contains("invalid or empty JSON payload")' <<<"$out")" "true"
+check "empty stdin deny emits invalid-or-empty payload reason" "$(jq -r '.reason | contains("invalid or empty JSON payload")' <<<"$out")" "true"
 
 out="$("$ADAPTER" attribution-guard <<<"[]")"
 check "non-object JSON on attribution-guard fails closed" "$(jq -r .decision <<<"$out")" "deny"
-check "non-object JSON deny emits line-41 reason" "$(jq -r '.reason | contains("invalid or empty JSON payload")' <<<"$out")" "true"
+check "non-object JSON deny emits invalid-or-empty payload reason" "$(jq -r '.reason | contains("invalid or empty JSON payload")' <<<"$out")" "true"
 
 "$ADAPTER" bogus >/dev/null 2>&1
 check "unknown adapter target exits 2" "$?" "2"
@@ -215,9 +215,12 @@ check "symlinked plugin.json refusal creates no partial symlinks" "$partial_link
 unmanaged="$TMP/unmanaged"
 mkdir -p "$unmanaged"
 echo "keep" >"$unmanaged/data.txt"
-"$INSTALLER" --uninstall --target "$unmanaged" >/dev/null 2>&1
+echo '{"name":"keep"}' >"$unmanaged/plugin.json"
+unmanaged_err="$("$INSTALLER" --uninstall --target "$unmanaged" 2>&1 >/dev/null)"
 check "uninstall refuses non-empty directory without marker" "$?" "2"
+check "uninstall without marker names missing regular marker" "$(grep -c 'without regular \.installed-by-dev-team' <<<"$unmanaged_err")" "1"
 check "unmanaged non-empty directory file left intact" "$(cat "$unmanaged/data.txt")" "keep"
+check "unmanaged plugin.json sentinel left intact" "$(cat "$unmanaged/plugin.json")" '{"name":"keep"}'
 
 symlink_uninstall="$TMP/symlink-uninstall"
 ln -s "$target" "$symlink_uninstall"
