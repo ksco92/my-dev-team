@@ -95,11 +95,13 @@ Backend notes:
   `backend: "pi"`, `authoritative` applies to review-gate agents only and is `false` unless
   `selfCheck` is unset/`false` and `model`/`effort` match a `## Models` row resolving to
   `backend: "pi"` (`standard-gates` or `top-gates`; `top-gates` only for `security-reviewer`) in the
-  active `models-path` (and also in the user-tier `DEV_PROCESS.md` when one exists and differs from
-  the active `models-path`).
+  active `models-path` (and also in the user-tier `DEV_PROCESS.md` when one defines `## Models` and
+  differs from the active `models-path`).
 - `agy` passes `--mode plan` for read-only agents (`auto` for `implementer`); `codex` passes
-  `--sandbox read-only` (`workspace-write` for `implementer`) and resolves the binary as described
-  in [Flags and environment variables](#flags-and-environment-variables).
+  `--sandbox read-only` (`workspace-write` for `implementer`) and resolves the binary via
+  `CODEX_BIN` (if set, used directly without pre-checking executability), `PATH`, or the macOS app
+  bundle listed in [Flags and environment variables](#flags-and-environment-variables) (no
+  `--codex-bin` flag; falls back to `"codex"`).
 - When a review-gate run exits `0`, `run_agent` validates its verdict block with `verdict-guard.sh`
   and sets `details.verdictValid` (plus `details.verdictError` on failure); see
   [`docs/reference/hooks-and-ledger.md#verdict-guard`](hooks-and-ledger.md#verdict-guard).
@@ -128,7 +130,7 @@ lifecycle hooks, and (unless `--skip-plugin` is passed) the marketplace plugin (
 | `--source <dir>`     | `plugins/dev-team/` in this clone | Path to `plugins/dev-team/` inside the clone (not the repo root).                                                                                            |
 | `--codex-home <dir>` | `$CODEX_HOME`, else `~/.codex`    | Target Codex home directory.                                                                                                                                 |
 | `--codex-bin <path>` | `CODEX_BIN`, `PATH`, app bundle   | Explicit path to the `codex` binary; overrides `CODEX_BIN`, `PATH`, and macOS `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`.            |
-| `CODEX_BIN`          | Unset                             | Environment override for the `codex` executable path (used when `--codex-bin` is omitted).                                                                   |
+| `CODEX_BIN`          | Unset                             | Environment override for the `codex` executable path (used by `install-codex` when `--codex-bin` is omitted, and by Pi `run_agent`).                         |
 | `--skip-plugin`      | Off                               | Skip `codex plugin marketplace add` / `codex plugin add` on install, or `codex plugin remove dev-team@ksco92` on uninstall (installs only hooks and agents). |
 | `--uninstall`        | Off                               | Remove managed agents, managed hook entries, manifest, and registered plugin (unless `--skip-plugin`).                                                       |
 
