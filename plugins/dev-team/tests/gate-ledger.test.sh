@@ -86,6 +86,15 @@ check "check still reads the ledger with an unparsable history file" "$("$GL" ch
 
 check "an unknown command exits 2" "$("$GL" nope >/dev/null 2>&1; echo $?)" "2"
 check "stats with two arguments exits 2" "$("$GL" stats a/b a/bc >/dev/null 2>&1; echo $?)" "2"
+check "show exits 1 when no ledger exists" "$("$GL" show missing/repo 99 >/dev/null 2>&1; echo $?)" "1"
+for bad_verdict in MAYBE pass ""; do
+  check "invalid verdict '$bad_verdict' exits 2" \
+    "$("$GL" record val/repo 1 pr-reviewer "$bad_verdict" 0 hv1 sonnet >/dev/null 2>&1; echo $?)" "2"
+done
+for bad_findings in abc -1 1.5; do
+  check "invalid findings '$bad_findings' exits 2" \
+    "$("$GL" record val/repo 1 pr-reviewer PASS "$bad_findings" hv1 sonnet >/dev/null 2>&1; echo $?)" "2"
+done
 
 padded="$TMP/gate-ledger"
 { printf '# padding\n%.0s' 1 2 3 4 5 6 7 8 9 10; sed 's/^#   gate-ledger stats .*/&\n#   gate-ledger inserted-after-stats/' "$GL"; } >"$padded"
@@ -203,6 +212,11 @@ for bad_model in "opus@bogus" "opus@" "opus@HIGH" "opus@ULTRA" "opus@high " "/li
   check "invalid model '$bad_model' exits 2" \
     "$("$GL" record model/fmt 1 readme-writer PASS 0 hm1 "$bad_model" >/dev/null 2>&1; echo $?)" "2"
 done
+
+record_five_gates stale/repo 1 hsold
+stale_out="$("$GL" check stale/repo 1 hsnew --repo-dir "$TMP" 2>&1; printf '\nrc=%s' $?)"
+check "check exits 1 on stale head when all five gates passed at old head" \
+  "$(grep -c 'ledger head hsold != current head hsnew' <<<"$stale_out"):$(tail -1 <<<"$stale_out")" "1:rc=1"
 
 # Ledger root precedence, legacy ~/.claude/gate-ledger fallback, reset, and symlink dedup.
 p_home="$TMP/p-home"

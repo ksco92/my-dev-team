@@ -35,8 +35,15 @@ cat >"$TMP/bin/gh" <<SH
 #!/usr/bin/env bash
 case "\$1 \$2" in
   "repo view") echo "none of the git remotes point to a known GitHub host" >&2; exit 1 ;;
-  "pr view") echo $STUB_HEAD ;;
-  "pr checks") echo '[{"name":"validate","bucket":"pass"}]' ;;
+  "pr view") (( \${STUB_PR_VIEW_RC:-0} == 0 )) && printf '%s\n' "$STUB_HEAD"; exit "\${STUB_PR_VIEW_RC:-0}" ;;
+  "pr checks")
+    if [[ -n "\${STUB_PR_CHECKS_OUT+x}" ]]; then
+      printf '%s\n' "\$STUB_PR_CHECKS_OUT"
+    else
+      printf '%s\n' '[{"name":"validate","bucket":"pass"}]'
+    fi
+    exit "\${STUB_PR_CHECKS_RC:-0}"
+    ;;
   *) exit 1 ;;
 esac
 SH
@@ -297,6 +304,10 @@ check "a forced --all is denied from a feature branch" "$(gate 'git push --all -
   "2 merge-gate: a forced push --all includes main; name the branch to push."
 check "a push onto heads/main is denied" "$(gate 'git push origin evil:heads/main' "$on_feature")" \
   "2 merge-gate: pushing 'evil' onto heads/main bypasses the PR and its gates; open a PR and merge it with 'gh pr merge' (or 'git merge' on main in a no-remote repo)."
+check "a forced push of main:main is denied" "$(gate 'git push -f origin main:main' "$on_main")" \
+  "2 merge-gate: force push of 'main' onto main is refused."
+check "a push of HEAD:main outside a git repository is denied" "$(gate 'git push origin HEAD:main' "$TMP")" \
+  "2 merge-gate: cannot resolve HEAD in $TMP for 'HEAD:main'."
 
 for cmd in 'git push origin >/dev/null feature:main' 'git push origin 2>&1 feature:main' 'git push origin &>/dev/null feature:main'; do
   check "'$cmd' parses the refspec after the redirection" "$(gate "$cmd" "$on_feature")" \
@@ -385,6 +396,30 @@ check "gh pr merge --repo without a ledger is denied" "${out%% *}" "2"
 record_five o/r 1 "$STUB_HEAD"
 check "gh pr merge --repo with five PASS and green checks is allowed" "$(gate 'gh pr merge 1 --repo o/r' "$TMP")" "0 "
 
+out="$(gate 'gh api -X PUT repos/o/api/pulls/1/merge' "$TMP")"
+check "gh api PR merge without a ledger is denied" "$(grep -c "^2 merge-gate: review gates not proven at head ${STUB_HEAD:0:12}" <<<"$out")" "1"
+record_five o/api 1 "$STUB_HEAD"
+check "gh api PR merge with five PASS and green checks is allowed" "$(gate 'gh api -X PUT repos/o/api/pulls/1/merge' "$TMP")" "0 "
+gql_cmd="gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"PR_1\"}) { clientMutationId } }'"
+check "gh api graphql mergePullRequest is always denied" "$(gate "$gql_cmd" "$TMP")" \
+  "2 merge-gate: GraphQL mergePullRequest is not a gated path; merge with 'gh pr merge <n>' so the ledger and CI are checked."
+check "gh pr view failure fails closed" \
+  "$(gate 'gh pr merge 1 --repo o/api' "$TMP" STUB_PR_VIEW_RC=1)" \
+  "2 merge-gate: gh pr view 1 failed for o/api."
+check "gh pr checks failure fails closed" \
+  "$(gate 'gh pr merge 1 --repo o/api' "$TMP" STUB_PR_CHECKS_RC=1 STUB_PR_CHECKS_OUT='HTTP 502: Bad Gateway')" \
+  "2 merge-gate: gh pr checks failed: HTTP 502: Bad Gateway"
+for bad_bucket in fail pending; do
+  checks_json='[{"name":"validate","bucket":"'"$bad_bucket"'"}]'
+  out="$(gate 'gh pr merge 1 --repo o/api' "$TMP" STUB_PR_CHECKS_RC=0 STUB_PR_CHECKS_OUT="$checks_json")"
+  check "gh pr checks $bad_bucket bucket fails closed" "$out" \
+    "2 merge-gate: CI not green on ${STUB_HEAD:0:12}: validate=$bad_bucket. Wait for terminal pass (or fix) before merging."
+done
+check "gh pr checks allows no checks reported when ledger passes" \
+  "$(gate 'gh pr merge 1 --repo o/api' "$TMP" STUB_PR_CHECKS_RC=1 STUB_PR_CHECKS_OUT="no checks reported on the 'feature/x' branch")" "0 "
+check "gh pr checks allows skipping bucket when ledger passes" \
+  "$(gate 'gh pr merge 1 --repo o/api' "$TMP" STUB_PR_CHECKS_RC=0 STUB_PR_CHECKS_OUT='[{"name":"validate","bucket":"pass"},{"name":"docs","bucket":"skipping"}]')" "0 "
+
 # Cross-repo and unmerged-PR DEV_PROCESS.md weakening must not bypass gates.
 attacker_repo="$TMP/attacker"
 mkdir -p "$attacker_repo"
@@ -435,6 +470,14 @@ $gen_line\"" "$on_main")"
   check "a commit carrying Generated with $gen_brand is refused" "${out%% *}" "2"
 done
 check "a commit without one is allowed" "$(run attribution-guard.sh 'git commit -m "Fix it"' "$on_main")" "0 "
+
+bad_msg="$TMP/bad-msg"
+printf 'Fix it\n\n%s\n' "$trailer" >"$bad_msg"
+for cmd_tpl in 'git commit -F FILE' 'git commit --file FILE' 'gh pr create --body-file FILE' 'gh api repos/o/r/pulls --input FILE' 'gh api repos/o/r/pulls -F body=@FILE'; do
+  out="$(run attribution-guard.sh "${cmd_tpl/FILE/$bad_msg}" "$on_main")"
+  check "attribution-guard denies '$cmd_tpl' with attribution" "${out%% *}:$(grep -cF "(found in $bad_msg)" <<<"$out")" "2:1"
+  check "attribution-guard allows clean '$cmd_tpl'" "$(run attribution-guard.sh "${cmd_tpl/FILE/$TMP/msg}" "$on_main")" "0 "
+done
 
 # Ledger and .bypass path precedence with GATE_LEDGER_ROOT unset.
 run_env() { local cmd="$1" cwd="$2"; shift 2; run merge-gate.sh "$cmd" "$cwd" -u GATE_LEDGER_ROOT -u DEV_TEAM_HOME -u XDG_CONFIG_HOME "$@"; }
