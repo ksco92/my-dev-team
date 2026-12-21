@@ -56,6 +56,7 @@ bash plugins/dev-team/tests/pi-adapter.test.sh
 bash plugins/dev-team/tests/codex-manifest.test.sh
 bash plugins/dev-team/tests/evals.test.sh
 plugins/dev-team/bin/lesson-lint $(git ls-files 'plugins/dev-team/*.md')
+python3 plugins/dev-team/bin/preflight-scan --scope=full
 claude plugin eval plugins/dev-team --case readme-writer-doc-drift --scaffold --runs 1 --ablation none --trust-plugin --max-cost-usd 2
 claude plugin eval plugins/dev-team --case implementer-date-range-filter --scaffold --allow-tools Bash Write Edit --runs 1 --ablation none --trust-plugin --max-cost-usd 2
 ```

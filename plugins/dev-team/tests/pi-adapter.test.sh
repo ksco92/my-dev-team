@@ -1273,7 +1273,6 @@ await test("run_agent (pi) resolves user DEV_PROCESS.md floor with DEV_TEAM_HOME
   const uDth = path.join(TMP, "pi-user-dth");
   const uDthEmpty = path.join(TMP, "pi-user-dth-empty");
   const uNomodelsHome = path.join(TMP, "pi-user-nomodels-home");
-  const uCfgOnlyHome = path.join(TMP, "pi-user-cfg-only-home");
   const uRelRepo = writeModelsRepo("pi-user-rel-repo", [
     "| standard-gates | neon | high | pi |",
     "| top-gates | neon-top | xhigh | pi |",
@@ -1285,7 +1284,6 @@ await test("run_agent (pi) resolves user DEV_PROCESS.md floor with DEV_TEAM_HOME
   writeProcess(uDth, claudeFloor);
   writeProcess(path.join(uNomodelsHome, ".config", "dev-team"), noModels);
   writeProcess(path.join(uNomodelsHome, ".claude"), claudeFloor);
-  writeProcess(path.join(uCfgOnlyHome, ".config", "dev-team"), claudeFloor);
   writeProcess(path.join(uRelRepo, "rel-xdg", "dev-team"), piFloor);
   writeProcess(path.join(uRelRepo, "rel-dth"), piFloor);
 
@@ -1299,7 +1297,7 @@ await test("run_agent (pi) resolves user DEV_PROCESS.md floor with DEV_TEAM_HOME
     { label: "DEV_TEAM_HOME pointing at an empty directory isolates from legacy ~/.claude/", env: { HOME: uNomodelsHome, XDG_CONFIG_HOME: undefined, DEV_TEAM_HOME: uDthEmpty }, expected: true },
     // Generic file without ## Models still falls back to legacy ~/.claude/ ## Models floor.
     { label: "generic file without ## Models falls back to legacy ~/.claude/", env: { HOME: uNomodelsHome, XDG_CONFIG_HOME: undefined, DEV_TEAM_HOME: undefined }, expected: false },
-    { label: "relative XDG_CONFIG_HOME is ignored and falls back to ~/.config/dev-team/ (claude)", cwd: uRelRepo, env: { HOME: uCfgOnlyHome, XDG_CONFIG_HOME: "rel-xdg", DEV_TEAM_HOME: undefined }, expected: false },
+    { label: "relative XDG_CONFIG_HOME is ignored and falls back to ~/.config/dev-team/ (claude)", cwd: uRelRepo, env: { HOME: uHome, XDG_CONFIG_HOME: "rel-xdg", DEV_TEAM_HOME: undefined }, expected: false },
     { label: "relative DEV_TEAM_HOME is ignored and does not isolate from legacy ~/.claude/ (claude)", cwd: uRelRepo, env: { HOME: uNomodelsHome, XDG_CONFIG_HOME: undefined, DEV_TEAM_HOME: "rel-dth" }, expected: false },
   ];
   await withStubEnv("PI", "stub-pi-generic-floor", { PI_STUB_STDOUT: prPass, PI_STUB_EXIT: "0" }, async () => {

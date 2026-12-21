@@ -31,7 +31,7 @@
 #            when effort is set; recorded so the reviewer-tier rule is auditable after the fact
 #   history  <ledger-root>/<repo-slug>/<id>.history.jsonl, one JSON line per record
 #   root     $GATE_LEDGER_ROOT, else $DEV_TEAM_HOME/gate-ledger, else
-#            ${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger (legacy fallback for reads and reset: ~/.claude/gate-ledger)
+#            ${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger (non-absolute overrides ignored; legacy fallback for reads and reset: ~/.claude/gate-ledger)
 set -euo pipefail
 
 BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
