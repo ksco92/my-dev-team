@@ -32,8 +32,10 @@ claude plugin install dev-team@ksco92
 ```
 
 Invoke with `/tpm <task>` (or `/dev-team:tpm <task>`), `/pm`, `/deep-research`, `/audit`, or
-`/oss-reviewer`. The built-in Claude Code `## Models` default uses `fable` for `orchestrator` and
-`cold-reader`; without `fable` enabled, override `## Models` in `~/.config/dev-team/DEV_PROCESS.md`.
+`/oss-reviewer`. The built-in `### claude-code` `## Models` default uses `fable` for `orchestrator`
+and `cold-reader`; without `fable` enabled, override `## Models` in
+`~/.config/dev-team/DEV_PROCESS.md` (see
+[`docs/examples/models-routing-examples.md`](docs/examples/models-routing-examples.md)).
 
 ### Antigravity
 
@@ -60,8 +62,9 @@ git clone https://github.com/ksco92/my-dev-team
 ./my-dev-team/plugins/dev-team/bin/install-codex
 ```
 
-Approve merged hooks via `/hooks` in Codex. Invoke with `$dev-team:tpm <task>` (or `$dev-team:pm`,
-`$dev-team:deep-research`, `$dev-team:audit`, `$dev-team:oss-reviewer`).
+Approve merged hooks via `/hooks` in Codex before relying on automatic enforcement. Invoke with
+`$dev-team:tpm <task>` (or `$dev-team:pm`, `$dev-team:deep-research`, `$dev-team:audit`,
+`$dev-team:oss-reviewer`).
 
 See [`docs/reference/harness-setup.md`](docs/reference/harness-setup.md) for update and uninstall
 commands, installer flags (`--target`, `--source`, `--codex-home`, `--codex-bin`, `CODEX_BIN`,
@@ -70,24 +73,26 @@ commands, installer flags (`--target`, `--source`, `--codex-home`, `--codex-bin`
 ### First run
 
 Verify which `DEV_PROCESS.md` governs a repository (`<plugin>` is `<clone>/plugins/dev-team` or the
-installed plugin directory):
+installed plugin directory; with no local or user config, it prints the default):
 
 ```bash
 <plugin>/bin/dev-process path
 # <plugin>/context/dev-process.default.md
 ```
 
-Run `/tpm Add CSV export to the report command` (using your harness's syntax): it confirms scope and
-assumptions with you first, writes a `docs/plan/<slug>.md` ticket, implements on a branch or
-worktree, runs the five review gates, and merges once the ledger passes.
+Run `/tpm Add CSV export to the report command` (using your harness's syntax): it confirms scope,
+assumptions, and the slice list first, writes a `docs/plan/<slug>.md` ticket, implements on a branch
+or worktree, runs the five review gates, and merges once the ledger passes.
 
 ## How it works
 
 The plugin drives a request from clarified scope through vertical-slice tickets, difficulty-tiered
 implementation (`trivial`, `low`, `medium`, `high`), deterministic preflight scanning, five review
-gates, fix loops, and a hook-enforced merge. After confirming scope and assumptions with you before
-writing code, `/tpm` runs implementation, gates, and merge autonomously unless your `DEV_PROCESS.md`
-or session prompt tells it to pause before merge.
+gates, fix loops, and a hook-enforced merge. Before dispatching, `/tpm` confirms scope, assumptions,
+and the numbered slice list (plus a design sketch on `high` slices); it pauses for you on escalation
+(`BLOCKED`, three unresolved attempts at `high`, or contradictory findings). Otherwise, it runs
+implementation, gates, and merge autonomously unless `CLAUDE.md` or your session prompt disables
+auto-merge.
 
 With no local `DEV_PROCESS.md`, the built-in default
 ([`dev-process.default.md`](plugins/dev-team/context/dev-process.default.md)) uses local
@@ -137,7 +142,7 @@ Workflows and review gates invoke these behind the scenes (not directly as user 
 ## Guard hooks
 
 While the plugin is enabled, `merge-gate.sh` and `attribution-guard.sh` run on every matching shell
-command across **all repositories** (not only during `/tpm`), leaving unrelated commands untouched:
+command across all repositories (not only during `/tpm`), leaving unrelated commands untouched:
 
 - `merge-gate.sh`: intercepts `gh pr merge`, `gh api` PR merge and GraphQL `mergePullRequest` calls,
   and `git merge`, `git pull`, or `git push` (plus redirected/compound forms); blocks merges to
@@ -202,13 +207,13 @@ merged back through every gate; omitting it or writing `Not allowed.` keeps it o
 
 All five gates run on each PR head by default; any finding at any severity blocks merge:
 
-| Gate              | Agent                                                                            | Focus                                                                                                                                                                                                                                                                                                                                                      |
-| ----------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pr-reviewer`     | [`pr-reviewer.md`](plugins/dev-team/agents/pr-reviewer.md)                       | Acceptance criteria, correctness, bugs, and test coverage.                                                                                                                                                                                                                                                                                                 |
-| `code-health`     | [`code-health-reviewer.md`](plugins/dev-team/agents/code-health-reviewer.md)     | Code economy, YAGNI, comment/docstring budget, and followability.                                                                                                                                                                                                                                                                                          |
-| `oss-reviewer`    | [`oss-readiness-reviewer.md`](plugins/dev-team/agents/oss-readiness-reviewer.md) | OSS readiness, license/manifest checks, and structural AI tells.                                                                                                                                                                                                                                                                                           |
-| `security-review` | [`security-reviewer.md`](plugins/dev-team/agents/security-reviewer.md)           | Always `top-gates` (never downgraded or `fable`, whose classifiers can refuse security analysis). Uses Claude Code's built-in `security-review` skill on Claude Code (and Pi `backend: "claude"`, enforcing `opus`). Antigravity, Pi (`backend: "pi"`), and Codex audit the explicit diff directly without Claude Code's built-in `security-review` skill. |
-| `readme-writer`   | [`readme-reviewer.md`](plugins/dev-team/agents/readme-reviewer.md)               | README drift, structure, quickstart verification, and manifest match.                                                                                                                                                                                                                                                                                      |
+| Gate              | Agent                                                                            | Focus                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ----------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pr-reviewer`     | [`pr-reviewer.md`](plugins/dev-team/agents/pr-reviewer.md)                       | Acceptance criteria, correctness, bugs, and test coverage.                                                                                                                                                                                                                                                                                                                                                         |
+| `code-health`     | [`code-health-reviewer.md`](plugins/dev-team/agents/code-health-reviewer.md)     | Code economy, YAGNI, comment/docstring budget, and followability.                                                                                                                                                                                                                                                                                                                                                  |
+| `oss-reviewer`    | [`oss-readiness-reviewer.md`](plugins/dev-team/agents/oss-readiness-reviewer.md) | OSS readiness, license/manifest checks, and structural AI tells.                                                                                                                                                                                                                                                                                                                                                   |
+| `security-review` | [`security-reviewer.md`](plugins/dev-team/agents/security-reviewer.md)           | Always `top-gates` (never downgraded or `fable`, whose classifiers can refuse security analysis). Uses Claude Code's built-in `security-review` skill on Claude Code (and Pi `backend: "claude"`, enforcing `opus`). On Antigravity, Pi (`backend: "pi"`), and Codex, `Skill` is not mapped so that built-in skill is unavailable; Codex's `tpm` instructions direct it to run diff vulnerability review directly. |
+| `readme-writer`   | [`readme-reviewer.md`](plugins/dev-team/agents/readme-reviewer.md)               | README drift, structure, quickstart verification, and manifest match.                                                                                                                                                                                                                                                                                                                                              |
 
 Detailed references:
 

@@ -21,23 +21,27 @@ guidance for Claude Code adopters, and close the remaining cross-harness parity 
 - [x] Move detailed per-harness installer flags, symlink layouts, `install-agy --source`,
       `install-codex --codex-bin` / `CODEX_BIN` / `--source` / `--skip-plugin`, and Pi `run_agent` /
       `manage_agents` parameters into `docs/reference/harness-setup.md`, keeping
-      `## Setup and     usage` in `README.md` scannable (~35–45 lines) with install,
-      update/uninstall, invocation syntax, and a link to `docs/reference/harness-setup.md`.
+      `## Setup and usage` in `README.md` scannable with install, invocation syntax, and a link to
+      `docs/reference/harness-setup.md` for update/uninstall commands, installer flags, layouts, and
+      Pi options.
 - [x] In `README.md` (`### First run` and `## How it works`), clarify `/tpm` human checkpoints
-      (confirms scope and assumptions before writing code, then runs implementation, gates, and
-      merge autonomously unless configured or instructed to pause before merge) and surface
-      `dev-process.default.md` defaults (95% new-code coverage target and per-change version bump).
-- [x] Keep `fable` in `plugins/dev-team/context/dev-process.default.md` (Option a), and note in
-      `README.md` (under Claude Code setup / `## Configuring DEV_PROCESS.md`) that Claude Code users
-      without `fable` should override `## Models` in `~/.config/dev-team/DEV_PROCESS.md`.
+      (confirms scope, assumptions, and the numbered slice list plus a design sketch on `high`
+      slices; pauses on escalation: `BLOCKED`, three unresolved attempts at `high`, or contradictory
+      findings; otherwise runs autonomously unless `CLAUDE.md` or the session prompt disables
+      auto-merge) and surface `dev-process.default.md` defaults (95% new-code coverage target and
+      per-change version bump).
+- [x] Keep `fable` in `plugins/dev-team/context/dev-process.default.md`, and note in `README.md`
+      (under Claude Code setup) that Claude Code users without `fable` should override `## Models`
+      in `~/.config/dev-team/DEV_PROCESS.md` (linking `docs/examples/models-routing-examples.md`).
 - [x] Label `lessons` as plugin-maintainer-only (`lessons` in the skills table and drop `/lessons`
       from the adopter quick-invoke lists under Claude Code, Antigravity, and Pi; note it under
       `## Contributing`).
 - [x] Close parity ambiguities: list all five adopter skills for Codex (`$dev-team:tpm`,
       `$dev-team:pm`, `$dev-team:deep-research`, `$dev-team:audit`, `$dev-team:oss-reviewer`), and
       state clearly in the `security-review` row that `fable` is avoided because its classifiers can
-      refuse security analysis and that Antigravity, Pi (`backend: "pi"`), and Codex audit the
-      explicit diff directly without Claude Code's built-in `security-review` skill.
+      refuse security analysis and that on Antigravity, Pi (`backend: "pi"`), and Codex, `Skill` is
+      not mapped so Claude Code's built-in `security-review` skill is unavailable, while Codex's
+      `tpm` instructions direct it to run diff vulnerability review directly.
 - [x] Break the `DEV_PROCESS.md` lookup order in `README.md` into a concise 3-item numbered list
       (preserving `non-absolute overrides ignored` and legacy `~/.claude/DEV_PROCESS.md` accuracy),
       add a one-clause explanation of `## Experiment` (`experiment/<topic>` branches skipping

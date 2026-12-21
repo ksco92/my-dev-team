@@ -6,33 +6,19 @@ syntax, see [`README.md`](../../README.md#setup-and-usage).
 
 ## Claude Code
 
-Install from the GitHub marketplace, or pass a local clone path to `marketplace add`:
-
-```bash
-claude plugin marketplace add ksco92/my-dev-team
-claude plugin install dev-team@ksco92
-```
-
-Update or uninstall:
+To install from a local clone, pass `/path/to/clone` to `claude plugin marketplace add`. Update or
+uninstall:
 
 ```bash
 claude plugin marketplace update ksco92 && claude plugin update dev-team@ksco92
 claude plugin uninstall dev-team@ksco92
 ```
 
-If `fable` is not enabled on your account, override the built-in `### claude-code` `## Models` table
-in `~/.config/dev-team/DEV_PROCESS.md` (see
-[`docs/examples/models-routing-examples.md`](../examples/models-routing-examples.md)).
-
 ## Antigravity
 
 [`plugins/dev-team/bin/install-agy`](../../plugins/dev-team/bin/install-agy) installs without
-duplicating shared files:
-
-```bash
-git clone https://github.com/ksco92/my-dev-team
-./my-dev-team/plugins/dev-team/bin/install-agy
-```
+duplicating shared files (see [`README.md#antigravity`](../../README.md#antigravity) for the install
+command).
 
 ### Flags
 
@@ -65,10 +51,9 @@ Pass `--target <dir>` if you installed to a custom directory.
 
 ## Pi
 
-Install from GitHub or a local clone:
+Install from a local clone:
 
 ```bash
-pi install git:github.com/ksco92/my-dev-team
 pi install /path/to/clone
 ```
 
@@ -107,13 +92,14 @@ or `codex`:
 Backend notes:
 
 - `pi` runs read-only agents without `edit`/`write` and `cold-reader` without `bash`. On
-  `backend: "pi"`, `authoritative` is `false` unless `selfCheck` is unset/`false` and
-  `model`/`effort` match `## Models` (`standard-gates` or `top-gates`; `top-gates` only for
-  `security-reviewer`).
+  `backend: "pi"`, `authoritative` applies to review-gate agents only and is `false` unless
+  `selfCheck` is unset/`false` and `model`/`effort` match a `## Models` row resolving to
+  `backend: "pi"` (`standard-gates` or `top-gates`; `top-gates` only for `security-reviewer`) in the
+  active `models-path` (and also in the user-tier `DEV_PROCESS.md` when one exists and differs from
+  the active `models-path`).
 - `agy` passes `--mode plan` for read-only agents (`auto` for `implementer`); `codex` passes
-  `--sandbox read-only` (`workspace-write` for `implementer`) and resolves the binary via
-  `CODEX_BIN`, `PATH`, then macOS
-  `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`.
+  `--sandbox read-only` (`workspace-write` for `implementer`) and resolves the binary as described
+  in [Flags and environment variables](#flags-and-environment-variables).
 - When a review-gate run exits `0`, `run_agent` validates its verdict block with `verdict-guard.sh`
   and sets `details.verdictValid` (plus `details.verdictError` on failure); see
   [`docs/reference/hooks-and-ledger.md#verdict-guard`](hooks-and-ledger.md#verdict-guard).
@@ -132,12 +118,8 @@ background jobs started with `async: true`:
 ## Codex
 
 [`plugins/dev-team/bin/install-codex`](../../plugins/dev-team/bin/install-codex) installs agents,
-lifecycle hooks, and (unless `--skip-plugin` is passed) the marketplace plugin:
-
-```bash
-git clone https://github.com/ksco92/my-dev-team
-./my-dev-team/plugins/dev-team/bin/install-codex
-```
+lifecycle hooks, and (unless `--skip-plugin` is passed) the marketplace plugin (see
+[`README.md#codex`](../../README.md#codex) for the install command).
 
 ### Flags and environment variables
 
@@ -150,7 +132,7 @@ git clone https://github.com/ksco92/my-dev-team
 | `--skip-plugin`      | Off                               | Skip `codex plugin marketplace add` / `codex plugin add` on install, or `codex plugin remove dev-team@ksco92` on uninstall (installs only hooks and agents). |
 | `--uninstall`        | Off                               | Remove managed agents, managed hook entries, manifest, and registered plugin (unless `--skip-plugin`).                                                       |
 
-### Generated files and hook approval
+### Generated files
 
 - Writes `$CODEX_HOME/agents/*.toml` (`sandbox_mode = "workspace-write"` for `implementer` and any
   agent with `Write`/`Edit`/`MultiEdit`; `"read-only"` otherwise).
@@ -162,7 +144,6 @@ git clone https://github.com/ksco92/my-dev-team
 - Registers `dev-team@ksco92` using
   [`.agents/plugins/marketplace.json`](../../.agents/plugins/marketplace.json) unless
   `--skip-plugin` is passed.
-- Approve the merged hooks via `/hooks` in Codex before relying on automatic enforcement.
 
 ### Updating and uninstalling Codex
 
