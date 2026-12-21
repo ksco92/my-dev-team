@@ -92,13 +92,12 @@ refresh cached files, agents, and hooks. Uninstall with
 
 ### First run
 
-Verify which `DEV_PROCESS.md` governs a repository, where `<clone>` is your local `my-dev-team`
-clone (for marketplace installs, use the installed plugin directory). With no local or user
-`DEV_PROCESS.md`, it prints the built-in default:
+Verify which `DEV_PROCESS.md` governs a repository (`<plugin>` is `<clone>/plugins/dev-team` or the
+installed plugin directory; without local or user config, it prints the default):
 
 ```bash
-<clone>/plugins/dev-team/bin/dev-process path
-# <clone>/plugins/dev-team/context/dev-process.default.md
+<plugin>/bin/dev-process path
+# <plugin>/context/dev-process.default.md
 ```
 
 Then run `/tpm Add CSV export to the report command` (using your harness's syntax above): it writes
