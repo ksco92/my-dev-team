@@ -81,9 +81,15 @@ check "non-string CommandLine fails closed" "$(jq -r .decision <<<"$out")" "deny
 
 out="$("$ADAPTER" merge-gate <<<"not-valid-json")"
 check "malformed JSON on PreToolUse fails closed" "$(jq -r .decision <<<"$out")" "deny"
+check "malformed JSON deny emits invalid-or-empty payload reason" "$(jq -r '.reason | contains("invalid or empty JSON payload")' <<<"$out")" "true"
 
 out="$("$ADAPTER" merge-gate </dev/null)"
 check "empty stdin on PreToolUse fails closed" "$(jq -r .decision <<<"$out")" "deny"
+check "empty stdin deny emits invalid-or-empty payload reason" "$(jq -r '.reason | contains("invalid or empty JSON payload")' <<<"$out")" "true"
+
+out="$("$ADAPTER" attribution-guard <<<"[]")"
+check "non-object JSON on attribution-guard fails closed" "$(jq -r .decision <<<"$out")" "deny"
+check "non-object JSON deny emits invalid-or-empty payload reason" "$(jq -r '.reason | contains("invalid or empty JSON payload")' <<<"$out")" "true"
 
 "$ADAPTER" bogus >/dev/null 2>&1
 check "unknown adapter target exits 2" "$?" "2"
@@ -164,10 +170,14 @@ touch "$file_target"
 "$INSTALLER" --source "$PLUGIN" --target "$file_target" >/dev/null 2>&1
 check "install refuses regular-file target" "$?" "2"
 
+symlink_dest="$TMP/symlink-dest"
+mkdir -p "$symlink_dest"
 symlink_target="$TMP/symlink-target"
-ln -s "$TMP" "$symlink_target"
-"$INSTALLER" --source "$PLUGIN" --target "$symlink_target" >/dev/null 2>&1
+ln -s "$symlink_dest" "$symlink_target"
+symlink_err="$("$INSTALLER" --source "$PLUGIN" --target "$symlink_target" 2>&1 >/dev/null)"
 check "install refuses symlink target" "$?" "2"
+check "install symlink target refusal names symlink target" "$(grep -c 'symlink target' <<<"$symlink_err")" "1"
+check "symlink install destination stays empty" "$(find "$symlink_dest" -mindepth 1 | wc -l | tr -d ' ')" "0"
 
 nonempty_unmanaged="$TMP/nonempty-unmanaged"
 mkdir -p "$nonempty_unmanaged/other-plugin"
@@ -193,13 +203,41 @@ ln -s "$victim" "$clobber_target/plugin.json"
 "$INSTALLER" --source "$PLUGIN" --target "$clobber_target" >/dev/null 2>&1
 check "install refuses writing through symlinked plugin.json" "$?" "2"
 check "external symlink target left untouched" "$(cat "$victim")" "untouched"
+partial_links=0
+for link in skills context bin templates hooks README.md; do
+  if [[ -e "$clobber_target/$link" || -L "$clobber_target/$link" ]]; then
+    partial_links=$((partial_links + 1))
+  fi
+done
+check "symlinked plugin.json refusal creates no partial symlinks" "$partial_links" "0"
 
-# Safety: uninstall refuses unmanaged directory without marker and preserves unmanaged sibling files.
+# Safety: uninstall refuses unmanaged directory without marker, symlink target, symlink marker, and unmanaged files.
 unmanaged="$TMP/unmanaged"
 mkdir -p "$unmanaged"
-"$INSTALLER" --uninstall --target "$unmanaged" >/dev/null 2>&1
-check "uninstall refuses directory without marker" "$?" "2"
-check "unmanaged directory left intact" "$(test -d "$unmanaged" && echo yes || echo no)" "yes"
+echo "keep" >"$unmanaged/data.txt"
+echo '{"name":"keep"}' >"$unmanaged/plugin.json"
+unmanaged_err="$("$INSTALLER" --uninstall --target "$unmanaged" 2>&1 >/dev/null)"
+check "uninstall refuses non-empty directory without marker" "$?" "2"
+check "uninstall without marker names missing regular marker" "$(grep -c 'without regular \.installed-by-dev-team' <<<"$unmanaged_err")" "1"
+check "unmanaged non-empty directory file left intact" "$(cat "$unmanaged/data.txt")" "keep"
+check "unmanaged plugin.json sentinel left intact" "$(cat "$unmanaged/plugin.json")" '{"name":"keep"}'
+
+symlink_uninstall="$TMP/symlink-uninstall"
+ln -s "$target" "$symlink_uninstall"
+sym_un_err="$("$INSTALLER" --uninstall --target "$symlink_uninstall" 2>&1 >/dev/null)"
+check "uninstall refuses symlink target" "$?" "2"
+check "uninstall symlink target refusal names symlink target" "$(grep -c 'symlink target' <<<"$sym_un_err")" "1"
+check "symlink uninstall leaves real installed target intact" "$(test -f "$target/plugin.json" && echo yes || echo no)" "yes"
+
+sym_marker_target="$TMP/sym-marker-target"
+"$INSTALLER" --source "$PLUGIN" --target "$sym_marker_target" >/dev/null
+rm -f "$sym_marker_target/.installed-by-dev-team"
+ln -s "$victim" "$sym_marker_target/.installed-by-dev-team"
+sym_mk_err="$("$INSTALLER" --uninstall --target "$sym_marker_target" 2>&1 >/dev/null)"
+check "uninstall refuses symlink marker file" "$?" "2"
+check "uninstall symlink marker refusal names marker" "$(grep -c '\.installed-by-dev-team' <<<"$sym_mk_err")" "1"
+check "uninstall symlink marker leaves plugin.json intact" "$(test -f "$sym_marker_target/plugin.json" && echo yes || echo no)" "yes"
+check "uninstall symlink marker leaves pointed file untouched" "$(cat "$victim")" "untouched"
 
 extra_file="$target/user-notes.txt"
 echo "preserve" >"$extra_file"
