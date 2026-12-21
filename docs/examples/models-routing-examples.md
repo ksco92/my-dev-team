@@ -9,6 +9,10 @@ subsection matches the active harness name case-insensitively and follows the co
 By default, every row stays inside the active harness. Set `Backend` only when you explicitly want
 cross-harness delegation.
 
+Note: `fable`, `neon`, and `litellm/kimi-k3` below are example alias or placeholder model IDs.
+Replace them with models configured and enabled in your harness (`haiku`, `sonnet`, `opus`, and
+`fable` are Claude Code alias examples; `neon` and `litellm/kimi-k3` are placeholder Pi IDs).
+
 ## 1. Claude Code (alias-tiered)
 
 Uses Claude Code aliases only (`haiku`, `sonnet`, `opus`, `fable`), never versioned Claude IDs:
