@@ -795,5 +795,15 @@ check "models-path falls back to legacy ~/.claude/ when generic omits ## Models"
 check "models reads legacy ~/.claude/ when generic omits ## Models" \
   "$(HOME="$gen_nomodels_home" "$DP" models --harness legacy-h --repo "$bare" | head -1)" "### legacy-h"
 
+rel_cwd="$TMP/rel-cwd"
+write_proc "$rel_cwd/rel-dth" rel-dth rel-dth-h rel-dth-m low
+write_proc "$rel_cwd/rel-xdg/dev-team" rel-xdg rel-xdg-h rel-xdg-m high
+check "relative XDG_CONFIG_HOME is ignored and falls back to ~/.config/dev-team/" \
+  "$(cd "$rel_cwd" && HOME="$gen_home" XDG_CONFIG_HOME="rel-xdg" "$DP" path --repo "$bare")" "$gen_home/.config/dev-team/DEV_PROCESS.md"
+check "relative DEV_TEAM_HOME is ignored and falls through to absolute XDG_CONFIG_HOME" \
+  "$(cd "$rel_cwd" && HOME="$gen_home" XDG_CONFIG_HOME="$gen_xdg" DEV_TEAM_HOME="rel-dth" "$DP" path --repo "$bare")" "$gen_xdg/dev-team/DEV_PROCESS.md"
+check "relative DEV_TEAM_HOME does not isolate from legacy ~/.claude/" \
+  "$(cd "$rel_cwd" && HOME="$gen_nomodels_home" DEV_TEAM_HOME="rel-dth" "$DP" models-path --repo "$bare")" "$gen_nomodels_home/.claude/DEV_PROCESS.md"
+
 echo "$pass passed, $fail failed"
 (( fail == 0 ))

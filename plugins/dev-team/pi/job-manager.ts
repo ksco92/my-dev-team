@@ -28,7 +28,7 @@ export const MANAGE_AGENTS_SCHEMA = {
   },
 } as const;
 
-export type JobStatus = "running" | "completed" | "failed" | "timed_out" | "aborted";
+type JobStatus = "running" | "completed" | "failed" | "timed_out" | "aborted";
 
 export interface RunAgentAsyncLaunchDetails {
   jobId: string;
@@ -38,7 +38,7 @@ export interface RunAgentAsyncLaunchDetails {
   authoritative: false;
 }
 
-export interface JobTerminalDetails {
+interface JobTerminalDetails {
   jobId: string;
   status: Exclude<JobStatus, "running">;
   agent: string;
@@ -80,7 +80,7 @@ export interface SettledJobResult {
   details: Omit<JobTerminalDetails, "jobId">;
 }
 
-export interface JobLaunchSpec<TResult> {
+interface JobLaunchSpec<TResult> {
   agent: string;
   backend: string;
   start: (signal: AbortSignal) => Promise<TResult>;

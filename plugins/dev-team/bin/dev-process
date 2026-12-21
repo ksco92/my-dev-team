@@ -8,8 +8,8 @@
 #   dev-process models-path [--repo <dir>]                          the file supplying `## Models`
 #   dev-process model <harness> <role> [--repo <dir>]               model, effort, and backend for one role
 #
-# Lookup: <repo>/DEV_PROCESS.md, then $DEV_TEAM_HOME/DEV_PROCESS.md (when set and non-empty), else
-# ${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/DEV_PROCESS.md then ~/.claude/DEV_PROCESS.md, then the
+# Lookup: <repo>/DEV_PROCESS.md, then $DEV_TEAM_HOME/DEV_PROCESS.md, else ${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/DEV_PROCESS.md
+# (non-absolute overrides ignored), then ~/.claude/DEV_PROCESS.md (when DEV_TEAM_HOME is not absolute), then the
 # plugin default. <repo> is --repo, else $CLAUDE_PROJECT_DIR, else the cwd's git toplevel, else the cwd.
 set -euo pipefail
 

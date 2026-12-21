@@ -648,8 +648,9 @@ async function resolveGateAuthoritative(
     params.agent === "security-reviewer" ? (["top-gates"] as const) : (["standard-gates", "top-gates"] as const);
   if (!(await matchesPiGateRole(devProcessPath, defaultCwd, [], dpEnv, roles, params, signal))) return false;
 
-  const devTeamHome = process.env.DEV_TEAM_HOME;
-  const xdgConfigHome = process.env.XDG_CONFIG_HOME;
+  const absEnv = (v: string | undefined): string | undefined => (v && path.isAbsolute(v) ? v : undefined);
+  const devTeamHome = absEnv(process.env.DEV_TEAM_HOME);
+  const xdgConfigHome = absEnv(process.env.XDG_CONFIG_HOME);
   const home = process.env.HOME;
   const userCandidates: string[] = [];
   if (devTeamHome) {
