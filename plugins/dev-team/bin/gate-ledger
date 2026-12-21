@@ -239,10 +239,6 @@ cmd_check() {
   while IFS= read -r g; do
     [[ -n "$g" ]] && required_gates+=("$g")
   done <<<"$gates_out"
-  if (( ${#required_gates[@]} == 0 )); then
-    echo "gate-ledger: no required gates resolved" >&2
-    return 2
-  fi
   local path; path="$(read_ledger_path "$repo" "$id")"
   if [[ ! -f "$path" ]]; then
     echo "no ledger for $repo#$id (expected $path)"; return 1

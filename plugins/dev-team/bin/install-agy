@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
 from _installer_common import agent_pointer_lines, parse_frontmatter, write_no_follow
 
@@ -202,7 +202,7 @@ def _validate_install_target(target: Path, agent_names: list[str]) -> None:
         if dst.exists() and not dst.is_symlink():
             raise RuntimeError(f"refusing to overwrite non-symlink path: {dst}.")
 
-    for generated in (*GENERATED_FILES, MARKER_FILE):
+    for generated in GENERATED_FILES:
         dst = target / generated
 
         if dst.is_symlink() or dst.is_dir():

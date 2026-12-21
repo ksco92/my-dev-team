@@ -10,7 +10,7 @@ It reads `DEV_PROCESS.md` from the repository root, then
 (`~/.config/dev-team/DEV_PROCESS.md` by default; falling back to legacy `~/.claude/DEV_PROCESS.md`
 when `DEV_TEAM_HOME` is unset or empty), then the built-in default.
 
-Status (December 2026): active development (v0.34.1); supports Claude Code, Antigravity, Pi, and
+Status (December 2026): active development (v0.34.2); supports Claude Code, Antigravity, Pi, and
 Codex.
 
 ## Contents

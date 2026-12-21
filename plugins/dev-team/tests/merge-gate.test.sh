@@ -488,6 +488,23 @@ check "XDG_CONFIG_HOME ignores default ~/.config/dev-team .bypass" \
   "$(run_env 'gh pr merge 99 --repo o/none' "$TMP" HOME="$mg_home" XDG_CONFIG_HOME="$mg_xdg" | cut -d' ' -f1)" "2"
 rm "$mg_home/.config/dev-team/gate-ledger/.bypass"
 
+# Relative env overrides are ignored for both ledger lookup and .bypass.
+mg_rel="$TMP/mg-rel"
+mkdir -p "$mg_rel/rel-root" "$mg_rel/rel-dth/gate-ledger" "$mg_rel/rel-xdg/dev-team/gate-ledger"
+touch "$mg_rel/rel-root/.bypass" "$mg_rel/rel-dth/gate-ledger/.bypass" "$mg_rel/rel-xdg/dev-team/gate-ledger/.bypass"
+check "relative GATE_LEDGER_ROOT ignores cwd .bypass" \
+  "$(cd "$mg_rel" && run_env 'gh pr merge 99 --repo o/none' "$mg_rel" HOME="$mg_home" GATE_LEDGER_ROOT="rel-root" | cut -d' ' -f1)" "2"
+check "relative DEV_TEAM_HOME ignores cwd .bypass" \
+  "$(cd "$mg_rel" && run_env 'gh pr merge 99 --repo o/none' "$mg_rel" HOME="$mg_home" DEV_TEAM_HOME="rel-dth" | cut -d' ' -f1)" "2"
+check "relative XDG_CONFIG_HOME ignores cwd .bypass" \
+  "$(cd "$mg_rel" && run_env 'gh pr merge 99 --repo o/none' "$mg_rel" HOME="$mg_home" XDG_CONFIG_HOME="rel-xdg" | cut -d' ' -f1)" "2"
+check "relative GATE_LEDGER_ROOT falls back to legacy ledger" \
+  "$(cd "$mg_rel" && run_env 'gh pr merge 2 --repo o/leg' "$mg_rel" HOME="$mg_home" GATE_LEDGER_ROOT="rel-root")" "0 "
+check "relative DEV_TEAM_HOME falls back to legacy ledger" \
+  "$(cd "$mg_rel" && run_env 'gh pr merge 2 --repo o/leg' "$mg_rel" HOME="$mg_home" DEV_TEAM_HOME="rel-dth")" "0 "
+check "relative XDG_CONFIG_HOME falls back to default ~/.config/dev-team ledger" \
+  "$(cd "$mg_rel" && run_env 'gh pr merge 1 --repo o/def' "$mg_rel" HOME="$mg_home" XDG_CONFIG_HOME="rel-xdg")" "0 "
+
 touch "$mg_xdg/dev-team/gate-ledger/.bypass"
 check "XDG_CONFIG_HOME .bypass allows" \
   "$(run_env 'gh pr merge 99 --repo o/none' "$TMP" HOME="$mg_home" XDG_CONFIG_HOME="$mg_xdg")" "0 "

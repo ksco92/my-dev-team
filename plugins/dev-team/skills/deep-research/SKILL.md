@@ -15,7 +15,8 @@ long-running state to a blackboard directory when requested.
 
 1. **Ground in local context first.** Read local configs, schemas, installed package source, CLI
    `--help`, and hardware specs (`sysctl`, GPU/VM specs) before running web searches. Establish the
-   exact versions, constraints, and environment facts that govern the question.
+   exact versions, constraints, and environment facts that govern the question. Never copy
+   credentials, API keys, or secrets from local config files into web queries or blackboard files.
 2. **Decompose and fan out `researcher` workers.** Split the question into 3 to 5 independent axes
    and dispatch parallel `researcher` workers using the active harness's delegation tool, routing
    `(Model, Effort, Backend)` from the active harness's `## Models` `high` row (stay in harness

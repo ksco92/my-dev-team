@@ -242,6 +242,24 @@ check "GATE_LEDGER_ROOT isolates check from legacy ledger" \
 check "GATE_LEDGER_ROOT isolates stats from legacy history" \
   "$(unenv HOME="$p_home" GATE_LEDGER_ROOT="$p_root" "$GL" stats leg/repo)" "no history"
 
+rel_gl_cwd="$TMP/rel-gl-cwd"
+mkdir -p "$rel_gl_cwd/rel-root" "$rel_gl_cwd/rel-dth/gate-ledger" "$rel_gl_cwd/rel-xdg/dev-team/gate-ledger"
+GATE_LEDGER_ROOT="$rel_gl_cwd/rel-root" record_five_gates rel/root 1 hrr1
+GATE_LEDGER_ROOT="$rel_gl_cwd/rel-dth/gate-ledger" record_five_gates rel/dth 1 hrd1
+GATE_LEDGER_ROOT="$rel_gl_cwd/rel-xdg/dev-team/gate-ledger" record_five_gates rel/xdg 1 hrx1
+check "relative XDG_CONFIG_HOME is ignored on record" \
+  "$(cd "$rel_gl_cwd" && unenv HOME="$p_home" XDG_CONFIG_HOME="rel-xdg" "$GL" record relx/repo 1 pr-reviewer PASS 0 hrx2 sonnet >/dev/null && test -f "$p_home/.config/dev-team/gate-ledger/relx__repo/1.json" && test ! -e "$rel_gl_cwd/rel-xdg/dev-team/gate-ledger/relx__repo/1.json" && echo yes || echo no)" "yes"
+check "relative DEV_TEAM_HOME is ignored and falls back to legacy ledger on check" \
+  "$(cd "$rel_gl_cwd" && unenv HOME="$p_home" DEV_TEAM_HOME="rel-dth" "$GL" check leg/repo 1 hl1 --repo-dir "$TMP" >/dev/null 2>&1; echo $?)" "0"
+check "relative DEV_TEAM_HOME is ignored on record and falls through to XDG_CONFIG_HOME" \
+  "$(cd "$rel_gl_cwd" && unenv HOME="$p_home" XDG_CONFIG_HOME="$p_xdg" DEV_TEAM_HOME="rel-dth" "$GL" record reld/repo 1 pr-reviewer PASS 0 hrd2 sonnet >/dev/null && test -f "$p_xdg/dev-team/gate-ledger/reld__repo/1.json" && test ! -e "$rel_gl_cwd/rel-dth/gate-ledger/reld__repo/1.json" && echo yes || echo no)" "yes"
+check "relative GATE_LEDGER_ROOT is ignored and falls back to legacy ledger on check" \
+  "$(cd "$rel_gl_cwd" && unenv HOME="$p_home" GATE_LEDGER_ROOT="rel-root" "$GL" check leg/repo 1 hl1 --repo-dir "$TMP" >/dev/null 2>&1; echo $?)" "0"
+check "relative GATE_LEDGER_ROOT is ignored on record and falls through to DEV_TEAM_HOME" \
+  "$(cd "$rel_gl_cwd" && unenv HOME="$p_home" DEV_TEAM_HOME="$p_dth" GATE_LEDGER_ROOT="rel-root" "$GL" record relg/repo 1 pr-reviewer PASS 0 hrr2 sonnet >/dev/null && test -f "$p_dth/gate-ledger/relg__repo/1.json" && test ! -e "$rel_gl_cwd/rel-root/relg__repo/1.json" && echo yes || echo no)" "yes"
+check "relative overrides never read cwd decoy ledgers" \
+  "$(cd "$rel_gl_cwd" && unenv HOME="$p_home" GATE_LEDGER_ROOT="rel-root" "$GL" check rel/root 1 hrr1 --repo-dir "$TMP" >/dev/null 2>&1; echo $?)|$(cd "$rel_gl_cwd" && unenv HOME="$p_home" DEV_TEAM_HOME="rel-dth" "$GL" check rel/dth 1 hrd1 --repo-dir "$TMP" >/dev/null 2>&1; echo $?)|$(cd "$rel_gl_cwd" && unenv HOME="$p_home" XDG_CONFIG_HOME="rel-xdg" "$GL" check rel/xdg 1 hrx1 --repo-dir "$TMP" >/dev/null 2>&1; echo $?)" "1|1|1"
+
 check "stats includes legacy history when canonical lacks it" \
   "$(unenv HOME="$p_home" "$GL" stats leg/repo | grep -c "$(tab leg/repo 1 1 5 0)")" "1"
 unenv HOME="$p_home" "$GL" record leg/repo 2 code-health FAIL 2 hnew opus >/dev/null
