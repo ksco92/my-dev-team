@@ -92,11 +92,12 @@ refresh cached files, agents, and hooks. Uninstall with
 
 ### First run
 
-Verify which `DEV_PROCESS.md` governs a repository (with no local or user config, `<clone>` resolves
-to the built-in default):
+Verify which `DEV_PROCESS.md` governs a repository, where `<clone>` is your local `my-dev-team`
+clone (for marketplace installs, use the installed plugin directory). With no local or user
+`DEV_PROCESS.md`, it prints the built-in default:
 
 ```bash
-./my-dev-team/plugins/dev-team/bin/dev-process path
+<clone>/plugins/dev-team/bin/dev-process path
 # <clone>/plugins/dev-team/context/dev-process.default.md
 ```
 
