@@ -35,7 +35,7 @@ cat >"$TMP/bin/gh" <<SH
 #!/usr/bin/env bash
 case "\$1 \$2" in
   "repo view") echo "none of the git remotes point to a known GitHub host" >&2; exit 1 ;;
-  "pr view") printf '%s\n' "\${STUB_PR_VIEW_OUT-$STUB_HEAD}"; exit "\${STUB_PR_VIEW_RC:-0}" ;;
+  "pr view") (( \${STUB_PR_VIEW_RC:-0} == 0 )) && printf '%s\n' "$STUB_HEAD"; exit "\${STUB_PR_VIEW_RC:-0}" ;;
   "pr checks")
     if [[ -n "\${STUB_PR_CHECKS_OUT+x}" ]]; then
       printf '%s\n' "\$STUB_PR_CHECKS_OUT"
@@ -404,7 +404,7 @@ gql_cmd="gh api graphql -f query='mutation { mergePullRequest(input:{pullRequest
 check "gh api graphql mergePullRequest is always denied" "$(gate "$gql_cmd" "$TMP")" \
   "2 merge-gate: GraphQL mergePullRequest is not a gated path; merge with 'gh pr merge <n>' so the ledger and CI are checked."
 check "gh pr view failure fails closed" \
-  "$(gate 'gh pr merge 1 --repo o/api' "$TMP" STUB_PR_VIEW_RC=1 STUB_PR_VIEW_OUT='')" \
+  "$(gate 'gh pr merge 1 --repo o/api' "$TMP" STUB_PR_VIEW_RC=1)" \
   "2 merge-gate: gh pr view 1 failed for o/api."
 check "gh pr checks failure fails closed" \
   "$(gate 'gh pr merge 1 --repo o/api' "$TMP" STUB_PR_CHECKS_RC=1 STUB_PR_CHECKS_OUT='HTTP 502: Bad Gateway')" \

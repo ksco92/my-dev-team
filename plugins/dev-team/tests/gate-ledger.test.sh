@@ -213,6 +213,11 @@ for bad_model in "opus@bogus" "opus@" "opus@HIGH" "opus@ULTRA" "opus@high " "/li
     "$("$GL" record model/fmt 1 readme-writer PASS 0 hm1 "$bad_model" >/dev/null 2>&1; echo $?)" "2"
 done
 
+record_five_gates stale/repo 1 hsold
+stale_out="$("$GL" check stale/repo 1 hsnew --repo-dir "$TMP" 2>&1; printf '\nrc=%s' $?)"
+check "check exits 1 on stale head when all five gates passed at old head" \
+  "$(grep -c 'ledger head hsold != current head hsnew' <<<"$stale_out"):$(tail -1 <<<"$stale_out")" "1:rc=1"
+
 # Ledger root precedence, legacy ~/.claude/gate-ledger fallback, reset, and symlink dedup.
 p_home="$TMP/p-home"
 p_xdg="$TMP/p-xdg"
@@ -283,10 +288,6 @@ check "record writes canonical ledger without mutating legacy ledger" \
   "$(jq -r .head "$p_home/.config/dev-team/gate-ledger/leg__repo/1.json")|$(jq -r .head "$p_home/.claude/gate-ledger/leg__repo/1.json")" "hstale|hl1"
 check "canonical ledger shadows legacy ledger on check" \
   "$(unenv HOME="$p_home" "$GL" check leg/repo 1 hl1 --repo-dir "$TMP" 2>&1 | grep -c 'ledger head hstale')" "1"
-record_five_gates stale/repo 1 hsold
-stale_out="$("$GL" check stale/repo 1 hsnew --repo-dir "$TMP" 2>&1; printf '\nrc=%s' $?)"
-check "check exits 1 on stale head when all five gates passed at old head" \
-  "$(grep -c 'ledger head hsold != current head hsnew' <<<"$stale_out"):$(tail -1 <<<"$stale_out")" "1:rc=1"
 check "canonical ledger shadows legacy ledger on show" \
   "$(unenv HOME="$p_home" "$GL" show leg/repo 1 | jq -r .head)" "hstale"
 unenv HOME="$p_home" "$GL" reset leg/repo 1 >/dev/null
