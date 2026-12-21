@@ -24,11 +24,12 @@ placeholder model names in `docs/examples/models-routing-examples.md`.
       options/env vars (`install-agy --source`, `CODEX_BIN`, Pi's `run_agent`/`manage_agents`
       tools).
 - [x] Restructure root `README.md` (<= 250 lines, <= 0.8 em-dashes/100w) preserving title, CI badge,
-      exact one-line description (`DOC006`), dated status line, `## Contents` ToC (`DOC007`),
-      `## How it works` (built-in default `DEV_PROCESS.md` behavior and all 8 stack guides),
-      `## Prerequisites and hooks` (runtime floor, hook blast radius, and owner-only `.bypass`),
+      bold exact one-line description (`DOC006`), dated status line, `## Contents` ToC (`DOC007`),
+      `## Setup and usage` (runtime floor with `python3` `3.11+`, four harness subsections, and
+      `### First run`) ahead of `## How it works` (built-in default `DEV_PROCESS.md` behavior and
+      all 8 stack guides), `## Guard hooks` (hook blast radius and owner-only `.bypass`),
       `## Configuring DEV_PROCESS.md` (single lookup-order block with
-      `non-absolute overrides     ignored`, clickable links, minimal `gates:` YAML snippet,
+      `non-absolute overrides ignored`, clickable links, minimal `gates:` YAML snippet,
       `GATE_LEDGER_GATES`, `## Models` and `## Experiment`), `## Review gates and preflight checks`
       (5-gate table covering `security-review` across all four harnesses), `## Contributing`, and
       `## License` last.
