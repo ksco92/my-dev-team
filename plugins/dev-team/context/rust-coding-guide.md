@@ -56,8 +56,10 @@ verbatim when the repo goes remote. All parts blocking:
   where the shim gains behavior + integration tests).
 - **Mutation testing (`cargo mutants`) is the coverage-quality check** — line coverage proves
   execution, mutants prove the tests would notice breakage. Too slow for every check; run it per
-  milestone as its own `make mutants` target and triage every missed mutant (fix or explicitly
-  justify).
+  milestone as its own `make mutants` target (and `--in-diff` on PRs), exclude feature-gated modules
+  not compiled under default features in `.cargo/mutants.toml` (or test them with `--features`,
+  since default runs report uncompiled modules as missed), and triage every missed mutant (fix or
+  explicitly justify).
 - **Verify a new gate can actually fail before trusting it green** — e.g. add an untested function
   and watch `--fail-under-lines` exit non-zero, then revert. A gate that has never been red proves
   nothing.
@@ -142,6 +144,10 @@ verbatim when the repo goes remote. All parts blocking:
 - **`cargo-mutants` TIMEOUT.** Reproduce a lone `cargo-mutants` TIMEOUT standalone before reading it
   as a hang; a perf fix that swaps an iterative primitive for a recursive comparator re-runs the
   stack probe with inputs that cannot short-circuit.
+- **`cargo-mutants` parallel isolation.** Never share one `CARGO_TARGET_DIR` across parallel
+  `cargo-mutants -j N` scratch builds: concurrent workers racing on one target directory can turn an
+  unviable mutant into a false `CaughtMutant` test failure, so omit `CARGO_TARGET_DIR` or pass
+  `-j 1` when isolating mutant builds.
 - **Strengthened property tests.** Accept a strengthened property test only after running it at 20
   to 100 times the committed case count across several seeds and measuring the flake rate; guard a
   perturbation that feeds canonicalization order by depth rather than `prop_assume!`. A case-count
