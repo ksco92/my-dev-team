@@ -56,10 +56,9 @@ verbatim when the repo goes remote. All parts blocking:
   where the shim gains behavior + integration tests).
 - **Mutation testing (`cargo mutants`) is the coverage-quality check** — line coverage proves
   execution, mutants prove the tests would notice breakage. Too slow for every check; run it per
-  milestone as its own `make mutants` target (and `--in-diff` on PRs), exclude feature-gated modules
-  not compiled under default features in `.cargo/mutants.toml` (or test them with `--features`,
-  since default runs report uncompiled modules as missed), and triage every missed mutant (fix or
-  explicitly justify).
+  milestone as its own `make mutants` target, exclude feature-gated modules not compiled under
+  default features in `.cargo/mutants.toml` (or test them with `--features`, since default runs
+  report uncompiled modules as missed), and triage every missed mutant (fix or explicitly justify).
 - **Verify a new gate can actually fail before trusting it green** — e.g. add an untested function
   and watch `--fail-under-lines` exit non-zero, then revert. A gate that has never been red proves
   nothing.

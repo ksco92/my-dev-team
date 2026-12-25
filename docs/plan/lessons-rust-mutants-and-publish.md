@@ -26,12 +26,12 @@ Each row is applied verbatim; no neighbour bullet or section is reworded in pass
       or pass `-j 1` when isolating mutant builds."
 - [x] Candidate 2 (orchestrator-observed: feature-gated modules in `cargo-mutants`): **fold** into
       `plugins/dev-team/context/rust-coding-guide.md`, `## 2. Quality Gates`, updating the
-      `**Mutation testing (\`cargo mutants\`) is the coverage-quality
-      check\*\*`bullet from     "Too slow for every check; run it per milestone as its own`make
-      mutants`target and triage     every missed mutant (fix or explicitly justify)." to "Too slow for every check; run it per     milestone as its own`make
-      mutants`target (and`--in-diff`on PRs), exclude feature-gated     modules not compiled under default features in`.cargo/mutants.toml`(or test them with    `--features`,
-      since default runs report uncompiled modules as missed), and triage every missed mutant (fix
-      or explicitly justify)."
+      ``**Mutation testing (`cargo mutants`) is the coverage-quality check**`` bullet from "Too slow
+      for every check; run it per milestone as its own `make mutants` target and triage every missed
+      mutant (fix or explicitly justify)." to "Too slow for every check; run it per milestone as its
+      own `make mutants` target, exclude feature-gated modules not compiled under default features
+      in `.cargo/mutants.toml` (or test them with `--features`, since default runs report uncompiled
+      modules as missed), and triage every missed mutant (fix or explicitly justify)."
 - [x] Candidate 3 (orchestrator-observed: `git -C <dir> pull` blocked by `merge-gate.sh`): **drop**
       — ground 2 (hook-enforced: `plugins/dev-team/hooks/merge-gate.sh:17,115-118` deterministically
       rejects `git -C <dir> pull` with exit 2 and prints the exact remediation).
