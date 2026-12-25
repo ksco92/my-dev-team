@@ -5,7 +5,7 @@
 **Multi-harness AI development workflow: TPM orchestration, tiered implementers, five review gates,
 and stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md**
 
-Status (December 2026): active development (v0.34.6); supports Claude Code, Antigravity, Pi, and
+Status (December 2026): active development (v0.34.7); supports Claude Code, Antigravity, Pi, and
 Codex.
 
 ## Contents

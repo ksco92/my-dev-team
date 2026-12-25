@@ -88,3 +88,6 @@ Read before the first gate of a run.
   for them, since the hook checks only the block's lines.
 - Two open changes that touch the same file merge the clean one first, so the other change is
   rebased once.
+- After merging a version-bumping change in a repository whose merge triggers a publish workflow,
+  inspect the publish workflow run and its annotations before treating the release as live; a
+  retired runner or OIDC failure blocks publishing even when every PR check passed.
