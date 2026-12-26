@@ -612,14 +612,14 @@ Exclude: a file the PR does not touch that already covered the divergence before
 
 Read the project's own binding policy for its enumerated ban list and grep the PR body and the new
 commit messages for each term as a whole word. "Gate" restating an internal threshold ("≥95 gate")
-is the common leak. Also flag private review-harness tool names and rule codes (`preflight-scan`,
-`gate-ledger`, `AI001`–`AI011`, `CH001`–`CH008`, `DOC001`–`DOC007`) pasted into public PR
-verification sections or commit messages when the repository itself does not define them. Exclude
-pre-existing source usage outside the diff, accepted code identifiers, and repositories that ship or
-document those tools.
+is the common leak. Also flag private review-harness tool names (`preflight-scan`, `gate-ledger`)
+and `preflight-scan` rule codes (listed in `ai-tells.md`) pasted into public PR verification
+sections or commit messages when the repository itself does not define them. Exclude pre-existing
+source usage outside the diff, accepted code identifiers, and repositories that ship or document
+those tools.
 
 ```
-\b(gate|orchestrat\w*|agent|subagent|implementer|pipeline|preflight-scan|gate-ledger)\b
+\b(gate|orchestrat\w*|agent|subagent|implementer|pipeline|preflight-scan)\b
 \b(AI0(0[1-9]|1[01])|CH00[1-8]|DOC00[1-7])\b
 ```
 

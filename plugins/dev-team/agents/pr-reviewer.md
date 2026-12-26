@@ -282,12 +282,13 @@ verdict with a `Proposed learned pattern:` bullet when you have one.
   constructor (`set(...)`, `dict(...)`) are normalized before they cross an FFI boundary, so a
   differential test built that way is vacuous for any defect that lives below the boundary.
 - A surviving mutant argued "equivalent" because the output is unchanged is accepted only when the
-  mutated line is neither a cost control (merge direction, small-into-large, cache) nor a fast-path
-  guard whose negated predicate can still evaluate true on an invariant-violating input (such as
-  every batch on one side carrying nulls against zeroed backing slots). Require a counter of the
-  unit removed from the loop (items visited) proven to fail when a cost fix is reverted, and a
-  minimal boundary reproducer that flips the mutated guard true before accepting a fast-path guard
-  survivor as equivalent.
+  mutated line is neither a cost control (merge direction, small-into-large, cache) nor an
+  unverified fast-path guard whose negated predicate can evaluate true on an invariant-violating
+  input (such as every batch on one side carrying nulls against zeroed backing slots). Require a
+  counter of the unit removed from the loop (items visited) proven to fail when a cost fix is
+  reverted, and verify a fast-path guard survivor is truly equivalent only after confirming no
+  reachable invariant-violating input flips the mutated guard true (otherwise add that boundary
+  reproducer to kill the mutant).
 - When a PR adds a value-hashing or comparison path over a wide type system (Arrow DataType, a JSON
   schema, a protobuf descriptor), enumerate every type the "supported" predicate rejects and drive
   one end-to-end case per type: the predicate's doc is usually right while the README collapses the

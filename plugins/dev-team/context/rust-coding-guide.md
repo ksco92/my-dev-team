@@ -315,6 +315,10 @@ entries, and open a PR against the plugin repository (`ksco92/my-dev-team`).
   two or more partition counts, never once at the default: a zero-copy `take` or slice on a view- or
   buffer-sharing array type retains the source's full buffers, so each shard carries the whole
   dataset and the cost is shards times data, a multiplier absent from the PR's own scaling story.
+  For sharded `arrow_select::take` plus `concat` on byte-view arrays (`Utf8View`/`BinaryView`),
+  `concat` appends every shard's cloned `data_buffers` without deduplication while logical equality
+  still passes, so test with out-of-line values longer than 12 bytes and assert
+  `data_buffers().len()` or IPC byte size parity against the unsharded path.
 - When a fix compacts a spill or cache by casting away one buffer-sharing representation, enumerate
   every other representation with the same retention (view arrays keep their variadic buffers,
   dictionary arrays keep the whole dictionary) before accepting a "now independent of the shard
@@ -329,8 +333,3 @@ entries, and open a PR against the plugin repository (`ksco92/my-dev-team`).
   i32 offsets cap one array at about 2 GiB and arrow panics past it, so a compaction on a default
   path targets the Large variant, and the probe is a few values of hundreds of MiB in one batch
   under an alarm and an RSS cap.
-- Sharding an Arrow byte-view array (`Utf8View` or `BinaryView`) with `arrow_select::take` and
-  rejoining with `arrow_select::concat` clones `data_buffers` into every shard and appends them
-  without deduplication, multiplying IPC bytes and reported memory by the shard count while logical
-  equality still passes. Always test byte-view sharding with out-of-line values longer than 12 bytes
-  and assert `data_buffers().len()` or IPC byte size parity against the unsharded path.
