@@ -82,3 +82,7 @@ matures into a convention to a numbered section above, and open a PR against the
 (`ksco92/my-dev-team`).
 
 ## Learned patterns
+
+- A test proving a native extension releases the GIL verifies that a sibling Python thread records
+  interior ticks and a bounded maximum pause during a call lasting tens of milliseconds, not merely
+  that a counter incremented between entry and return.

@@ -315,6 +315,10 @@ entries, and open a PR against the plugin repository (`ksco92/my-dev-team`).
   two or more partition counts, never once at the default: a zero-copy `take` or slice on a view- or
   buffer-sharing array type retains the source's full buffers, so each shard carries the whole
   dataset and the cost is shards times data, a multiplier absent from the PR's own scaling story.
+  For sharded `arrow_select::take` plus `concat` on byte-view arrays (`Utf8View`/`BinaryView`),
+  `concat` appends every shard's cloned `data_buffers` without deduplication while logical equality
+  still passes, so test with out-of-line values longer than 12 bytes and assert
+  `data_buffers().len()` or IPC byte size parity against the unsharded path.
 - When a fix compacts a spill or cache by casting away one buffer-sharing representation, enumerate
   every other representation with the same retention (view arrays keep their variadic buffers,
   dictionary arrays keep the whole dictionary) before accepting a "now independent of the shard
