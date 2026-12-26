@@ -329,3 +329,8 @@ entries, and open a PR against the plugin repository (`ksco92/my-dev-team`).
   i32 offsets cap one array at about 2 GiB and arrow panics past it, so a compaction on a default
   path targets the Large variant, and the probe is a few values of hundreds of MiB in one batch
   under an alarm and an RSS cap.
+- Sharding an Arrow byte-view array (`Utf8View` or `BinaryView`) with `arrow_select::take` and
+  rejoining with `arrow_select::concat` clones `data_buffers` into every shard and appends them
+  without deduplication, multiplying IPC bytes and reported memory by the shard count while logical
+  equality still passes. Always test byte-view sharding with out-of-line values longer than 12 bytes
+  and assert `data_buffers().len()` or IPC byte size parity against the unsharded path.
