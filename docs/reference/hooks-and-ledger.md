@@ -160,7 +160,7 @@ For each clean gate, `carry` evaluates the cumulative delta from that gate's sto
   `CHANGELOG.md`, `CONTRIBUTING.md`, non-code license files `LICENSE`, `LICENSE.md`, `LICENSE.txt`,
   `LICENSE-<suffix>` where `<suffix>` matches `[A-Za-z0-9_-]+`, and `docs/**/*.md`, optionally
   narrowed — never widened — by `doc_paths:` in `DEV_PROCESS.md` frontmatter), `TESTS_ONLY`
-  (`**/tests/**`, `**/test/**`, `**/*_test.*`, `**/*.test.*`, `**/*.spec.*`, `**/test_*.*`,
+  (`**/tests/**/*`, `**/test/**/*`, `**/*_test.*`, `**/*.test.*`, `**/*.spec.*`, `**/test_*.*`,
   excluding docs, manifests, lockfiles, configs, workflows, and hooks case-insensitively), or
   `CODE_OR_CONFIG` (everything else, including all control-plane files matched case-insensitively:
   `**/DEV_PROCESS.md`, `**/CLAUDE.md`, `**/AGENTS.md`, `**/SKILL.md`, `**/skills/**`,

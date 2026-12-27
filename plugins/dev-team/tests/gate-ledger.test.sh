@@ -869,14 +869,9 @@ check "executable bin/test classifies as CODE_OR_CONFIG and invalidates all five
   "$(jq -c '.gates | keys' "$GATE_LEDGER_ROOT/carry__bintest/1.json")" '[]'
 
 c_rtests="$TMP/carry-root-tests"
-mkdir -p "$c_rtests/src"
-git -C "$c_rtests" init -q -b main
-printf 'print("v1")\n' >"$c_rtests/src/app.py"
-git_c "$c_rtests" add -A
-git_c "$c_rtests" commit -q -m "base"
-git -C "$c_rtests" checkout -qb feature/carry
-printf 'print("v2")\n' >"$c_rtests/src/app.py"
-git_c "$c_rtests" commit -q -am "feat"
+init_carry_repo "$c_rtests"
+git_c "$c_rtests" rm -rq tests
+git_c "$c_rtests" commit -q -m "drop tests dir"
 h_rt1="$(git -C "$c_rtests" rev-parse HEAD)"
 record_five_gates carry/rtests 1 "$h_rt1"
 printf 'not a directory\n' >"$c_rtests/tests"
@@ -886,6 +881,28 @@ h_rt2="$(git -C "$c_rtests" rev-parse HEAD)"
 "$GL" carry carry/rtests 1 "$h_rt1" "$h_rt2" --repo-dir "$c_rtests" >/dev/null
 check "root tests file classifies as CODE_OR_CONFIG and invalidates all five gates" \
   "$(jq -c '.gates | keys' "$GATE_LEDGER_ROOT/carry__rtests/1.json")" '[]'
+
+c_tdirs="$TMP/carry-test-dirs"
+init_carry_repo "$c_tdirs"
+h_td1="$(git -C "$c_tdirs" rev-parse HEAD)"
+record_five_gates carry/tdirs 1 "$h_td1"
+printf 'x = 1\n' >"$c_tdirs/tests/helper.py"
+git_c "$c_tdirs" add tests/helper.py
+git_c "$c_tdirs" commit -q -m "add tests/helper.py"
+h_td2="$(git -C "$c_tdirs" rev-parse HEAD)"
+"$GL" carry carry/tdirs 1 "$h_td1" "$h_td2" --repo-dir "$c_tdirs" >/dev/null
+check "tests/helper.py carries security-review and readme-writer" \
+  "$(jq -c '.gates | keys' "$GATE_LEDGER_ROOT/carry__tdirs/1.json")" '["readme-writer","security-review"]'
+record_five_gates carry/tdirs 2 "$h_td2"
+mkdir -p "$c_tdirs/test" "$c_tdirs/a/test/b"
+printf 'y = 1\n' >"$c_tdirs/test/a.py"
+printf 'z = 1\n' >"$c_tdirs/a/test/b/c.py"
+git_c "$c_tdirs" add test/a.py a/test/b/c.py
+git_c "$c_tdirs" commit -q -m "add test/a.py and a/test/b/c.py"
+h_td3="$(git -C "$c_tdirs" rev-parse HEAD)"
+"$GL" carry carry/tdirs 2 "$h_td2" "$h_td3" --repo-dir "$c_tdirs" >/dev/null
+check "test/a.py and a/test/b/c.py carry security-review and readme-writer" \
+  "$(jq -c '.gates | keys' "$GATE_LEDGER_ROOT/carry__tdirs/2.json")" '["readme-writer","security-review"]'
 
 echo "$pass passed, $fail failed"
 (( fail == 0 ))
