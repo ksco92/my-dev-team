@@ -699,5 +699,14 @@ check "committed 120000 symlink with spike YAML blob is ignored and refused" "${
 out="$(gate 'git merge feature/sym' "$lp_sym/sub")"
 check "subdir merge with root 120000 symlink and regular sub DEV_PROCESS.md is refused" "${out%% *}" "2"
 
+fail_mktemp_bin="$TMP/fail-mktemp-bin"
+mkdir -p "$fail_mktemp_bin"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$fail_mktemp_bin/mktemp"
+chmod +x "$fail_mktemp_bin/mktemp"
+out="$(PATH="$fail_mktemp_bin:$PATH" gate 'git merge feature/unreviewed' "$lp_local")"
+check "local merge fails closed when mktemp fails" "$out" "2 merge-gate: could not create temporary directory."
+out="$(PATH="$fail_mktemp_bin:$PATH" gate 'gh pr merge 12 --repo lp/repo' "$lp_gh")"
+check "gh pr merge fails closed when mktemp fails" "$out" "2 merge-gate: could not create temporary directory."
+
 echo "$pass passed, $fail failed"
 (( fail == 0 ))

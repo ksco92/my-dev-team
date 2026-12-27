@@ -82,11 +82,12 @@ tracker-less.
 - The `tpm` orchestrator alone merges; implementers and reviewers never do.
 - The merge gate is a mechanism, not a verdict: `hooks/merge-gate.sh` (PreToolUse,
   `hooks/hooks.json`) refuses guarded merge forms unless `bin/gate-ledger` shows every required gate
-  (`dev-process gates` resolved from `main`/`master`; `profile=spike` without override skips ledger
-  checks with a stderr notice) PASS with zero findings at head (per-form checks in
-  `context/dev-process-contract.md`). Each record names the gate model. It also refuses a `git push`
-  of any non-main ref onto `main`, and any force or delete push of `main`. A reviewer PASS is
-  necessary, never sufficient. Owner-only bypass: `<ledger-root>/.bypass` (`$GATE_LEDGER_ROOT`, else
+  (`dev-process gates` from `main`/`master`, else user-tier, else `shipped`; `profile=spike` without
+  override skips ledger checks with a stderr notice) PASS with zero findings at head (per-form
+  checks in `context/dev-process-contract.md`). Each record names the gate model. It also refuses a
+  `git push` of any non-main ref onto `main`, and any force or delete push of `main`. A reviewer
+  PASS is necessary, never sufficient. Owner-only bypass: `<ledger-root>/.bypass`
+  (`$GATE_LEDGER_ROOT`, else `$DEV_TEAM_HOME/gate-ledger`, else
   `${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger`; non-absolute overrides ignored; legacy
   `~/.claude/gate-ledger/.bypass` when neither `$GATE_LEDGER_ROOT` nor `$DEV_TEAM_HOME` is
   absolute).

@@ -357,6 +357,10 @@ check "record --repo-dir stores resolved profile in history JSONL" \
   "$(tail -1 "$GATE_LEDGER_ROOT/prof__mvp/1.history.jsonl" | jq -r .profile)" "mvp"
 check "record with nonexistent --repo-dir fails closed with exit 2" \
   "$("$GL" record prof/mvp 2 pr-reviewer PASS 0 hmvp2 sonnet --repo-dir "$TMP/no-such-dir" >/dev/null 2>&1; echo $?)" "2"
+check "record with empty --repo-dir fails closed with exit 2" \
+  "$("$GL" record prof/mvp 2 pr-reviewer PASS 0 hmvp2 sonnet --repo-dir "" >/dev/null 2>&1; echo $?)" "2"
+check "check with empty --repo-dir fails closed with exit 2" \
+  "$("$GL" check prof/mvp 1 hmvp1 --repo-dir "" >/dev/null 2>&1; echo $?)" "2"
 check "record with invalid profile --repo-dir fails closed with exit 2" \
   "$("$GL" record prof/mvp 2 pr-reviewer PASS 0 hmvp2 sonnet --repo-dir "$prof_bad" >/dev/null 2>&1; echo $?)" "2"
 

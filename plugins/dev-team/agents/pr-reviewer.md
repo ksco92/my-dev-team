@@ -233,8 +233,7 @@ What goes under `UNREPRODUCED` is defined in `${CLAUDE_PLUGIN_ROOT}/context/revi
 "Findings that ask for added code".
 
 PASS requires every criterion met and zero blocking findings for the active profile (`FINDINGS: 0`;
-under `mvp`, place non-blocking Minor nits under `Non-blocking notes` so `PASS` with `FINDINGS: 0`
-satisfies `verdict-guard.sh` and `gate-ledger check`). On BLOCKED return only `GATE`,
+see `reviewer-baseline.md`, "Profile-aware blocking bar"). On BLOCKED return only `GATE`,
 `VERDICT: BLOCKED`, `Reason:` and `What you need:`.
 
 Do not post anything on the PR. Your full structured verdict is your final message — that is what

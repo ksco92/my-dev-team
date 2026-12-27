@@ -205,7 +205,7 @@ if (( is_git_merge )); then
     else
       repo="$(git -C "$repo_dir" rev-parse --show-toplevel 2>/dev/null)"
       head="$(git -C "$repo_dir" rev-parse "$branch" 2>/dev/null)" || deny "merge-gate: unknown branch '$branch'."
-      tmp_proc="$(mktemp -d)"
+      tmp_proc="$(mktemp -d)" && [[ -n "$tmp_proc" && -d "$tmp_proc" ]] || deny "merge-gate: could not create temporary directory."
       if extract_committed_process "$repo_dir" HEAD "$tmp_proc"; then
         source_desc="on $current"
       else
@@ -297,7 +297,7 @@ gate_pr() {
   head="$(gh pr view "$pr" --repo "$repo" --json headRefOid --jq .headRefOid 2>/dev/null)" \
     || deny "merge-gate: gh pr view $pr failed for $repo."
   # Read repo-specific `profile:` and `gates:` only from committed main or master.
-  tmp_proc="$(mktemp -d)"
+  tmp_proc="$(mktemp -d)" && [[ -n "$tmp_proc" && -d "$tmp_proc" ]] || deny "merge-gate: could not create temporary directory."
   if [[ -n "$cwd" && -d "$cwd" ]]; then
     origin_url="$(git -C "$cwd" remote get-url origin 2>/dev/null || true)"
     repo_lc="$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')"

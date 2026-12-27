@@ -264,10 +264,11 @@ merge _is_ the PR for gate purposes, and the hook guards `git merge` on main the
 ### 5.1 The review gates
 
 Resolve the required gate roster with `${CLAUDE_PLUGIN_ROOT}/bin/dev-process gates` (precedence:
-`GATE_LEDGER_GATES > gates: > profile:`). When `DEV_PROCESS.md` committed on `main` or `master`
-declares `profile: spike` with no explicit gate override (`dev-process gates` prints `NONE`), skip
-`preflight-scan`, LLM review gates, and ledger recording for merges writing to `main` or `master`,
-and proceed to 5.3 (CI status and `main`/`master` push protections still apply).
+`GATE_LEDGER_GATES > gates: > profile:`). When the resolved process (committed `main`/`master`, else
+user-tier `DEV_PROCESS.md`, else default `shipped`) declares `profile: spike` with no explicit gate
+override (`dev-process gates` prints `NONE`), skip `preflight-scan`, LLM review gates, and ledger
+recording for merges writing to `main` or `master`, and proceed to 5.3 (CI status and
+`main`/`master` push protections still apply).
 
 Otherwise, before launching any review gates on a PR head (both the first round and every fix
 round), run
@@ -347,14 +348,15 @@ history, and the last attempt. Do not merge.
 
 The merge is deterministic, not a verdict: in the forms it guards, the hook at
 `${CLAUDE_PLUGIN_ROOT}/hooks/merge-gate.sh` refuses the merge unless the ledger shows every required
-gate (`dev-process gates` resolved from `main` or `master`) PASS with zero findings at the PR's
-current head (or `profile=spike: no review gates required` when `DEV_PROCESS.md` on `main` or
-`master` declares `profile: spike` with no explicit gate override); what it checks per form is
-stated in `${CLAUDE_PLUGIN_ROOT}/context/dev-process-contract.md`. Required checks are the
-project's, stated in the process file (default: lint · tests · coverage ≥ standard · build · package
-dry-run where applicable); a repo with no CI runs its own lint/test/build locally and you record
-them in the PR before merging. When the hook denies, its reason names what is missing — run that,
-don't work around it.
+gate (`dev-process gates` from committed `main`/`master`, else user-tier `DEV_PROCESS.md`, else
+default `shipped`) PASS with zero findings at the PR's current head (or
+`profile=spike: no review gates required` when that resolved process declares `profile: spike` with
+no explicit gate override); what it checks per form is stated in
+`${CLAUDE_PLUGIN_ROOT}/context/dev-process-contract.md`. Required checks are the project's, stated
+in the process file (default: lint · tests · coverage ≥ standard · build · package dry-run where
+applicable); a repo with no CI runs its own lint/test/build locally and you record them in the PR
+before merging. When the hook denies, its reason names what is missing — run that, don't work around
+it.
 
 Before every Merge, whatever its form, file the items the gates listed under `UNREPRODUCED` as one
 follow-up per change (File a follow-up operation), titled `Audit: <change>` on a host tracker or
