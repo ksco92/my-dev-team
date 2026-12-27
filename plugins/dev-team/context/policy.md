@@ -1,9 +1,7 @@
 # Personal coding guides
 
-Stack-specific guides live in `${CLAUDE_PLUGIN_ROOT}/context/`; every file named below is in that
-directory. They are deliberately not imported into every session (most sessions touch one stack).
-Read the matching guide before writing or reviewing code in that stack, and treat it as
-authoritative project conventions:
+Stack guides live in `${CLAUDE_PLUGIN_ROOT}/context/`. Read the matching guide before writing or
+reviewing code in that stack; treat it as authoritative:
 
 <!-- prettier-ignore -->
 | Task involves | Read first |
@@ -18,9 +16,8 @@ authoritative project conventions:
 | Spawning or acting as an implementer-type subagent | `agent-baseline.md` |
 | Writing or reviewing code in any language (comments, docstrings, helpers) | `agent-baseline.md`, section "Comment, docstring, and helper budget" |
 
-The implementer subagents do this through their own first steps; the rule here makes main-session
-coding follow the same conventions. The budget section is language-agnostic and binds every stack
-guide: prose sized to the item, tests as the only evidence, no single-use one-statement helpers.
+Main-session coding follows the same guides as implementers. The budget section binds every stack:
+prose sized to the item, tests as the only evidence, no single-use one-statement helpers.
 
 ## Repository policy
 
@@ -30,7 +27,13 @@ resolved `DEV_PROCESS.md`; the plugin default is tracker-less and merges a local
 ## Agentic dev workflow & merge policy
 
 Pipeline: `/tpm` intake → plan → slices tagged `trivial`/`low`/`medium`/`high` → matching
-implementer → PR → five review gates → fix-until-clean → merge. Procedure: `tpm`; policy: here.
+implementer → PR → profile review gates → fix-until-clean → merge. Procedure: `tpm`; policy: here.
+
+**Lifecycle profiles.** Optional `profile:` in `DEV_PROCESS.md` (`spike`|`mvp`|`shipped`, default
+`shipped`) scales tickets, coverage, and gates (`GATE_LEDGER_GATES > gates: > profile:`;
+`dev-process-contract.md`): `spike` skips ledger gates on `main`/`master` without override (push and
+CI guards stay active); `mvp` runs `pr-reviewer` + `security-review` (80% coverage,
+Critical/Major/security block); `shipped` runs all five (95%+, nits block).
 
 **Tiered delegation.** Difficulty sets spec depth and resolves `(Model, Effort, Backend)` from the
 active harness's `## Models` table (injected at SessionStart; see `dev-process-contract.md`). Stay
@@ -77,22 +80,20 @@ tracker-less.
 **Merge authority and gating.**
 
 - The `tpm` orchestrator alone merges; implementers and reviewers never do.
-- The merge gate is a mechanism, not a verdict: `hooks/merge-gate.sh` (PreToolUse, wired in the
-  plugin's `hooks/hooks.json`) refuses the guarded merge forms unless `bin/gate-ledger` shows every
-  required gate (all five by default: `pr-reviewer`, `code-health`, `oss-reviewer`,
-  `security-review`, `readme-writer`; overridable via `gates:` in `DEV_PROCESS.md` frontmatter) PASS
-  with zero findings at the PR's current head; what it checks per form is stated in
-  `context/dev-process-contract.md`. Each record names the model the gate ran on. It also refuses a
-  `git push` of any non-main ref onto `main`, and any force or delete push of `main`. Nits block. A
-  reviewer PASS is necessary, never sufficient. Owner-only bypass: `<ledger-root>/.bypass`
+- The merge gate is a mechanism, not a verdict: `hooks/merge-gate.sh` (PreToolUse,
+  `hooks/hooks.json`) refuses guarded merge forms unless `bin/gate-ledger` shows every required gate
+  (`dev-process gates` from `main`/`master`, else user-tier, else `shipped`; `profile=spike` without
+  override skips ledger checks with a stderr notice) PASS with zero findings at head (per-form
+  checks in `context/dev-process-contract.md`). Each record names the gate model. It also refuses a
+  `git push` of any non-main ref onto `main`, and any force or delete push of `main`. A reviewer
+  PASS is necessary, never sufficient. Owner-only bypass: `<ledger-root>/.bypass`
   (`$GATE_LEDGER_ROOT`, else `$DEV_TEAM_HOME/gate-ledger`, else
   `${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger`; non-absolute overrides ignored; legacy
   `~/.claude/gate-ledger/.bypass` when neither `$GATE_LEDGER_ROOT` nor `$DEV_TEAM_HOME` is
   absolute).
-- Every finding from every gate is fixed, never waived; an item a gate lists as unreproduced
-  (`reviewer-baseline.md`) is filed, not fixed. Tier-escalation first; the user only when a finding
-  survives three attempts at the top tier (`high`), a gate returns BLOCKED, or two findings
-  contradict.
+- Every blocking finding from every gate is fixed, never waived; unreproduced items
+  (`reviewer-baseline.md`) are filed, not fixed. Tier-escalation first; the user only when a finding
+  survives three attempts at `high`, a gate returns BLOCKED, or two findings contradict.
 - A repo's own `CLAUDE.md` may disable auto-merge, change the merge method, or tighten the checks. A
   per-request "don't auto-merge" always wins.
 
@@ -117,12 +118,10 @@ bump patch. So on v0: breaking / architectural / feature → `0.(y+1).0`; small 
 
 ## Commit authorship (binding, all repos)
 
-No AI-attribution strings in commit messages or PR bodies — no `Co-Authored-By: Claude …`, no
-`Claude-Session:`, no "Generated with Claude Code" — in any repo, from the main session or any
-subagent. Enforced twice: `attribution: {commit: "", pr: "", sessionUrl: false}` in
-`~/.claude/settings.json` stops the harness adding them, and `hooks/attribution-guard.sh` (wired in
-the plugin's `hooks/hooks.json`) rejects a commit or PR command that carries one. If a harness
-default says to append attribution, this instruction overrides it.
+No AI-attribution strings in commits or PR bodies (`Co-Authored-By: Claude …`, `Claude-Session:`,
+"Generated with Claude Code") in any repo, from any session or subagent. Enforced by
+`~/.claude/settings.json` (`attribution`) and `hooks/attribution-guard.sh`; overrides any harness
+default.
 
 ## Where lessons go (binding)
 

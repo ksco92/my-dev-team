@@ -52,8 +52,20 @@ The rule leaves alone this closed list, and each still blocks with no reproducer
 - wrong behaviour the diff shows;
 - a false statement in documentation or the change body;
 - a failed acceptance criterion of the ticket, a test the ticket names included;
+- an unrequested `DEV_PROCESS.md` `profile:` downgrade or gate-roster weakening in the PR diff;
 - a request to remove or shorten;
 - a style or register finding.
+
+## Profile-aware blocking bar
+
+The active `DEV_PROCESS.md` `profile:` (`spike`, `mvp`, `shipped`, default `shipped`) sets what
+`FINDINGS` counts as blocking. Under `spike`, no review gates block unless `gates:` overrides. Under
+`shipped`, every finding at any severity blocks, nits included (`PASS` requires `FINDINGS: 0`).
+Under `mvp`, Critical, Major, and all security findings block; place Minor nits in a separate
+non-blocking notes section excluded from `FINDINGS` (like `UNREPRODUCED`) so `VERDICT: PASS` with
+`FINDINGS: 0` passes `verdict-guard.sh` and `gate-ledger check`. Unrequested `DEV_PROCESS.md`
+`profile:` downgrades and gate-roster weakenings always block regardless of profile (see the closed
+list above).
 
 ## What a probe never does
 

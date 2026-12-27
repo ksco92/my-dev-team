@@ -11,12 +11,12 @@
 # verdicts from an older head never count on their own. Every record is also appended to a history
 # file, so the rounds a change took stay countable.
 #
-# Required gates default to all five (pr-reviewer, code-health, oss-reviewer, security-review,
-# readme-writer) and can be customized per repository via `gates:` in DEV_PROCESS.md frontmatter
-# (comma-separated) or `GATE_LEDGER_GATES`.
+# Required gates resolve via `dev-process gates` with precedence: `GATE_LEDGER_GATES` > `gates:` in
+# DEV_PROCESS.md frontmatter > `profile:` (`spike` = NONE, `mvp` = pr-reviewer + security-review,
+# `shipped` = all five, default).
 #
 # Usage:
-#   gate-ledger record <repo-key> <id> <gate> <verdict> <findings> <head-sha> <model>
+#   gate-ledger record <repo-key> <id> <gate> <verdict> <findings> <head-sha> <model> [--repo-dir <dir>]
 #   gate-ledger check  <repo-key> <id> <head-sha> [--repo-dir <dir>]  # exit 0 = mergeable, 1 = not
 #   gate-ledger show   <repo-key> <id>
 #   gate-ledger reset  <repo-key> <id>
@@ -35,7 +35,6 @@
 set -euo pipefail
 
 BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-KNOWN_GATES=(pr-reviewer code-health oss-reviewer security-review readme-writer)
 
 usage() { sed -n '/^# Usage:/,/^[^#]/{/^#/p;}' "$0"; exit 2; }
 [[ $# -ge 1 ]] || usage
@@ -48,58 +47,41 @@ source "$BIN_DIR/../hooks/_config-home.sh"
   IFS= read -r LEGACY_LEDGER_ROOT
 } < <(dev_team_ledger_roots)
 
-is_known_gate() {
-  local g
-  for g in "${KNOWN_GATES[@]}"; do
-    [[ "$g" == "$1" ]] && return 0
+REPO_DIR=""
+POS_ARGS=()
+parse_repo_dir_args() {
+  local want="$1"; shift
+  REPO_DIR=""
+  POS_ARGS=()
+  while (( $# )); do
+    case "$1" in
+      --repo-dir) [[ $# -ge 2 && -n "$2" ]] || usage; REPO_DIR="$2"; shift 2 ;;
+      -*) usage ;;
+      *) POS_ARGS+=("$1"); shift ;;
+    esac
   done
-  return 1
+  [[ ${#POS_ARGS[@]} -eq "$want" ]] || usage
+  if [[ -n "$REPO_DIR" && ! -d "$REPO_DIR" ]]; then
+    echo "gate-ledger: --repo-dir does not exist: $REPO_DIR" >&2
+    exit 2
+  fi
 }
 
 resolve_required_gates() {
-  local repo_dir="${1:-}" raw="" token trimmed
-  local -a tokens=() parsed=()
-  if [[ -n "$repo_dir" && ! -d "$repo_dir" ]]; then
-    echo "gate-ledger: --repo-dir does not exist: $repo_dir" >&2
+  local repo_dir="${1:-}" out rc=0
+  if [[ ! -x "$BIN_DIR/dev-process" ]]; then
+    echo "gate-ledger: dev-process helper not found at $BIN_DIR/dev-process" >&2
     return 2
   fi
-  if [[ -n "${GATE_LEDGER_GATES+x}" ]]; then
-    raw="$GATE_LEDGER_GATES"
-    if [[ -z "$(printf '%s' "$raw" | tr -d '[:space:]')" ]]; then
-      echo "gate-ledger: GATE_LEDGER_GATES is empty" >&2
-      return 2
-    fi
-  elif [[ -x "$BIN_DIR/dev-process" ]]; then
-    if [[ -n "$repo_dir" ]]; then
-      raw="$("$BIN_DIR/dev-process" get gates --repo "$repo_dir" 2>/dev/null || true)"
-    else
-      raw="$("$BIN_DIR/dev-process" get gates 2>/dev/null || true)"
-    fi
+  if [[ -n "$repo_dir" ]]; then
+    out="$("$BIN_DIR/dev-process" gates --repo "$repo_dir")" || rc=$?
+  else
+    out="$("$BIN_DIR/dev-process" gates)" || rc=$?
   fi
-  if [[ -z "$raw" ]]; then
-    printf '%s\n' "${KNOWN_GATES[@]}"
-    return 0
-  fi
-  # Strip optional YAML list brackets [a, b] and split on commas.
-  raw="${raw#[}"; raw="${raw%]}"
-  if [[ -n "$raw" ]]; then
-    IFS=',' read -r -a tokens <<<"$raw"
-  fi
-  for token in "${tokens[@]+"${tokens[@]}"}"; do
-    trimmed="$(printf '%s' "$token" | sed 's/^[[:space:]"'\'']*//; s/[[:space:]"'\'']*$//')"
-    [[ -n "$trimmed" ]] || continue
-    if is_known_gate "$trimmed"; then
-      parsed+=("$trimmed")
-    else
-      echo "gate-ledger: unknown gate '$trimmed' in configured roster" >&2
-      return 2
-    fi
-  done
-  if (( ${#parsed[@]} == 0 )); then
-    echo "gate-ledger: configured gate roster is empty" >&2
+  if (( rc != 0 )); then
     return 2
   fi
-  printf '%s\n' "${parsed[@]}"
+  printf '%s\n' "$out"
 }
 
 ledger_path() {
@@ -169,6 +151,7 @@ try:
             pass
         sys.exit(0)
     repo, change_id, gate, verdict, findings_s, head, model = sys.argv[3:10]
+    profile = sys.argv[10] if len(sys.argv) > 10 else ""
     findings = int(findings_s)
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     entry = {"verdict": verdict, "findings": findings, "model": model, "at": now}
@@ -180,6 +163,8 @@ try:
             data = existing
     if data is None:
         data = {"repo": repo, "id": change_id, "head": head, "gates": {}}
+    if profile:
+        data["profile"] = profile
     data["gates"][gate] = entry
     tmp_fd, tmp_path = tempfile.mkstemp(prefix=f"{os.path.basename(path)}.tmp.", dir=parent)
     try:
@@ -198,6 +183,8 @@ try:
         "repo": repo, "id": change_id, "head": head, "gate": gate,
         "verdict": verdict, "findings": findings, "model": model, "at": now,
     }
+    if profile:
+        hist_entry["profile"] = profile
     try:
         with open(hist_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(hist_entry, separators=(",", ":")) + "\n")
@@ -209,36 +196,43 @@ PY
 }
 
 cmd_record() {
-  [[ $# -eq 7 ]] || usage
-  local repo="$1" id="$2" gate="$3" verdict="$4" findings="$5" head="$6" model="$7"
+  parse_repo_dir_args 7 "$@"
+  local repo="${POS_ARGS[0]}" id="${POS_ARGS[1]}" gate="${POS_ARGS[2]}" verdict="${POS_ARGS[3]}" findings="${POS_ARGS[4]}" head="${POS_ARGS[5]}" model="${POS_ARGS[6]}"
   [[ "$model" =~ ^[A-Za-z0-9._:-]+(/[A-Za-z0-9._:-]+)*(@(off|minimal|low|medium|high|xhigh|max|ultra))?$ ]] || { echo "gate-ledger: model must be <model> or <model>@<effort>" >&2; exit 2; }
   is_known_gate "$gate" || { echo "gate-ledger: unknown gate '$gate'" >&2; exit 2; }
   case "$verdict" in PASS|FAIL|BLOCKED) ;; *) echo "gate-ledger: verdict must be PASS|FAIL|BLOCKED" >&2; exit 2 ;; esac
   [[ "$findings" =~ ^[0-9]+$ ]] || { echo "gate-ledger: findings must be an integer" >&2; exit 2; }
+  local profile=""
+  if [[ -n "$REPO_DIR" ]]; then
+    if [[ -x "$BIN_DIR/dev-process" ]]; then
+      profile="$("$BIN_DIR/dev-process" profile --repo "$REPO_DIR")" || exit 2
+    fi
+  elif [[ -x "$BIN_DIR/dev-process" ]]; then
+    profile="$("$BIN_DIR/dev-process" profile 2>/dev/null || true)"
+  fi
   local path; path="$(ledger_path "$repo" "$id")"
-  run_locked_ledger_op record "$path" "$repo" "$id" "$gate" "$verdict" "$findings" "$head" "$model"
+  run_locked_ledger_op record "$path" "$repo" "$id" "$gate" "$verdict" "$findings" "$head" "$model" "$profile"
   echo "recorded $gate=$verdict ($findings findings, $model) for $repo#$id @ ${head:0:12}"
 }
 
 cmd_check() {
-  local repo_dir=""
-  local -a pos=()
-  while (( $# )); do
-    case "$1" in
-      --repo-dir) [[ $# -ge 2 ]] || usage; repo_dir="$2"; shift 2 ;;
-      -*) usage ;;
-      *) pos+=("$1"); shift ;;
-    esac
-  done
-  [[ ${#pos[@]} -eq 3 ]] || usage
-  local repo="${pos[0]}" id="${pos[1]}" head="${pos[2]}"
+  parse_repo_dir_args 3 "$@"
+  local repo="${POS_ARGS[0]}" id="${POS_ARGS[1]}" head="${POS_ARGS[2]}"
   local gates_out
-  gates_out="$(resolve_required_gates "$repo_dir")" || return $?
+  gates_out="$(resolve_required_gates "$REPO_DIR")" || return $?
+  if [[ "$gates_out" == "NONE" ]]; then
+    echo "$SPIKE_NO_GATES_MSG"
+    return 0
+  fi
   local -a required_gates=()
   local g
   while IFS= read -r g; do
     [[ -n "$g" ]] && required_gates+=("$g")
   done <<<"$gates_out"
+  if (( ${#required_gates[@]} == 0 )); then
+    echo "gate-ledger: configured gate roster is empty" >&2
+    return 2
+  fi
   local path; path="$(read_ledger_path "$repo" "$id")"
   if [[ ! -f "$path" ]]; then
     echo "no ledger for $repo#$id (expected $path)"; return 1

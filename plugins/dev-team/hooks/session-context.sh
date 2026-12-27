@@ -32,7 +32,18 @@ case "${1:-}" in
       && process="$("$root/bin/dev-process" show --without models "${repo_args[@]+"${repo_args[@]}"}" 2>&1)"; then
       header="# Development process (resolved from $path)"
       source="\`$(printf '%q' "$root/bin/dev-process") show [<section>]${repo:+ --repo $(printf '%q' "$repo")}\`"
-      out="$(block "$header" <<<"$process")"
+      if prof="$("$root/bin/dev-process" profile "${repo_args[@]+"${repo_args[@]}"}" 2>/dev/null)" \
+        && gates_raw="$("$root/bin/dev-process" gates "${repo_args[@]+"${repo_args[@]}"}" 2>/dev/null)"; then
+        if [[ "$gates_raw" == "NONE" ]]; then
+          gates_disp="none"
+        else
+          gates_disp="${gates_raw//$'\n'/, }"
+        fi
+        profile_line="Profile: $prof | Gates: $gates_disp"
+      else
+        profile_line="Profile: invalid (check DEV_PROCESS.md frontmatter)"
+      fi
+      out="$(block "$header"$'\n'"$profile_line" <<<"$process")"
     else
       out="# Development process: resolution failed (${process:-$path}); ask the user which process applies."
     fi ;;

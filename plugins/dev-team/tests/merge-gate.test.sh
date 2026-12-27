@@ -562,5 +562,151 @@ touch "$mg_root/.bypass"
 check "GATE_LEDGER_ROOT .bypass allows" \
   "$(run_env 'gh pr merge 99 --repo o/none' "$TMP" HOME="$mg_home" DEV_TEAM_HOME="$mg_dth" GATE_LEDGER_ROOT="$mg_root")" "0 "
 
+# Lifecycle profiles: anti-tamper resolution from main/master, mvp 2-gate pass, spike skip + stderr notice + CI/push guards.
+gate_stderr() {
+  local cmd="$1" cwd="$2" err_file="$TMP/gate-stderr" rc
+  shift 2
+  jq -n --arg c "$cmd" --arg d "$cwd" '{tool_input: {command: $c}, cwd: $d}' \
+    | env "$@" PATH="$TMP/bin:$PATH" bash "$PLUGIN/hooks/merge-gate.sh" >/dev/null 2>"$err_file"
+  rc=$?
+  printf '%s %s' "$rc" "$(cat "$err_file")"
+}
+write_lp_profile() {
+  local dir="$1" host="$2" method="$3" prof="$4" commit_msg="${5:-}"
+  printf -- '---\ntracker: none\nhost: %s\nworkspace: branch-in-place\nmerge_method: %s\nprofile: %s\n---\n' \
+    "$host" "$method" "$prof" >"$dir/DEV_PROCESS.md"
+  if [[ -n "$commit_msg" ]]; then
+    git -C "$dir" add DEV_PROCESS.md
+    git_t "$dir" commit -q -m "$commit_msg"
+  fi
+}
+
+lp_gh="$TMP/lp-gh"
+mkdir -p "$lp_gh/sub"
+git -C "$lp_gh" init -q -b main
+git -C "$lp_gh" remote add origin https://github.com/lp/repo.git
+write_lp_profile "$lp_gh" github squash shipped "shipped on main"
+git -C "$lp_gh" update-ref refs/remotes/origin/main HEAD
+git -C "$lp_gh" checkout -q -b pr-downgrade
+write_lp_profile "$lp_gh" github squash spike "attempt downgrade to spike"
+
+out="$(gate 'gh pr merge 10 --repo lp/repo' "$lp_gh")"
+check "PR branch downgrading shipped to spike is still refused on gh pr merge" "${out%% *}" "2"
+out="$(gate 'gh api -X PUT repos/lp/repo/pulls/10/merge' "$lp_gh")"
+check "PR branch downgrading shipped to spike is still refused on gh api merge" "${out%% *}" "2"
+
+# Subdirectory gh pr merge with committed shipped on main must deny even if user-tier DEV_PROCESS.md sets spike.
+spike_user_home="$TMP/spike-user-home"
+mkdir -p "$spike_user_home/.config/dev-team"
+printf -- '---\ntracker: none\nprofile: spike\n---\n' >"$spike_user_home/.config/dev-team/DEV_PROCESS.md"
+out="$(gate 'gh pr merge 10 --repo lp/repo' "$lp_gh/sub" HOME="$spike_user_home")"
+check "subdir gh pr merge honors committed shipped on main over user-tier spike" "${out%% *}" "2"
+
+git -C "$lp_gh" checkout -q main
+write_lp_profile "$lp_gh" github squash mvp "mvp on main"
+git -C "$lp_gh" update-ref refs/remotes/origin/main HEAD
+"$LEDGER" record lp/repo 11 pr-reviewer PASS 0 "$STUB_HEAD" sonnet >/dev/null
+out="$(gate 'gh pr merge 11 --repo lp/repo' "$lp_gh")"
+check "mvp on origin/main refuses merge with only pr-reviewer PASS" "${out%% *}" "2"
+"$LEDGER" record lp/repo 11 security-review PASS 0 "$STUB_HEAD" opus >/dev/null
+check "mvp on origin/main allows merge with pr-reviewer and security-review PASS" \
+  "$(gate 'gh pr merge 11 --repo lp/repo' "$lp_gh")" "0 "
+
+write_lp_profile "$lp_gh" github squash spike "spike on main"
+git -C "$lp_gh" update-ref refs/remotes/origin/main HEAD
+check "spike on origin/main allows gh pr merge without ledger and logs stderr notice" \
+  "$(gate_stderr 'gh pr merge 12 --repo lp/repo' "$lp_gh")" \
+  "0 merge-gate: profile=spike on main — skipping review-gate ledger check"
+check "spike on origin/main allows gh pr merge from subdirectory" \
+  "$(gate_stderr 'gh pr merge 12 --repo lp/repo' "$lp_gh/sub")" \
+  "0 merge-gate: profile=spike on main — skipping review-gate ledger check"
+out="$(gate 'gh pr merge 12 --repo lp/repo' "$lp_gh" STUB_PR_CHECKS_RC=0 STUB_PR_CHECKS_OUT='[{"name":"validate","bucket":"fail"}]')"
+check "spike on origin/main still enforces CI checks" "${out%% *}" "2"
+out="$(gate 'git push --force origin main' "$lp_gh")"
+check "spike on origin/main still denies force push to main" "${out%% *}" "2"
+out="$(gate 'git push origin :main' "$lp_gh")"
+check "spike on origin/main still denies delete push to main" "${out%% *}" "2"
+
+# origin/master-only repo declaring profile: spike reports "on master" in stderr notice.
+lp_master="$TMP/lp-master"
+mkdir -p "$lp_master"
+git -C "$lp_master" init -q -b master
+git -C "$lp_master" remote add origin https://github.com/lp/master-repo.git
+write_lp_profile "$lp_master" github squash spike "spike on master"
+git -C "$lp_master" update-ref refs/remotes/origin/master HEAD
+check "spike on origin/master allows gh pr merge and logs on master notice" \
+  "$(gate_stderr 'gh pr merge 13 --repo lp/master-repo' "$lp_master")" \
+  "0 merge-gate: profile=spike on master — skipping review-gate ledger check"
+
+# Repo without committed DEV_PROCESS.md falling back to user-tier spike logs "from user DEV_PROCESS.md".
+check "user-tier spike fallback logs from user DEV_PROCESS.md notice" \
+  "$(gate_stderr 'gh pr merge 14 --repo lp/no-proc' "$TMP" HOME="$spike_user_home")" \
+  "0 merge-gate: profile=spike from user DEV_PROCESS.md — skipping review-gate ledger check"
+
+# Local git merge anti-tamper: reads committed HEAD:DEV_PROCESS.md, never feature branch or uncommitted edit.
+lp_local="$TMP/lp-local"
+mkdir -p "$lp_local/sub"
+git -C "$lp_local" init -q -b main
+write_lp_profile "$lp_local" none merge shipped "shipped local main"
+git -C "$lp_local" checkout -q -b feature/down
+write_lp_profile "$lp_local" none merge spike "branch downgrade"
+git -C "$lp_local" checkout -q main
+out="$(gate 'git merge feature/down' "$lp_local")"
+check "local git merge refuses branch downgrading shipped to spike" "${out%% *}" "2"
+out="$(gate 'git merge feature/down' "$lp_local/sub" HOME="$spike_user_home")"
+check "subdir local git merge honors committed shipped on main over user-tier spike" "${out%% *}" "2"
+
+write_lp_profile "$lp_local" none merge spike
+out="$(gate 'git merge feature/down' "$lp_local")"
+check "local git merge refuses uncommitted edit downgrading main to spike" "${out%% *}" "2"
+git -C "$lp_local" checkout -q -- DEV_PROCESS.md
+
+write_lp_profile "$lp_local" none merge mvp "mvp local main"
+lp_local_key="$(git -C "$lp_local" rev-parse --show-toplevel)"
+lp_down_head="$(git -C "$lp_local" rev-parse feature/down)"
+"$LEDGER" record "$lp_local_key" feature/down pr-reviewer PASS 0 "$lp_down_head" sonnet >/dev/null
+"$LEDGER" record "$lp_local_key" feature/down security-review PASS 0 "$lp_down_head" opus >/dev/null
+check "local git merge with mvp on main allows merge with 2 PASS gates" \
+  "$(gate 'git merge feature/down' "$lp_local")" "0 "
+
+write_lp_profile "$lp_local" none merge spike "spike local main"
+git -C "$lp_local" checkout -q -b feature/unreviewed
+git_t "$lp_local" commit -q --allow-empty -m "unreviewed spike commit"
+git -C "$lp_local" checkout -q main
+check "local git merge with spike on main allows merge without ledger and logs stderr notice" \
+  "$(gate_stderr 'git merge feature/unreviewed' "$lp_local")" \
+  "0 merge-gate: profile=spike on main — skipping review-gate ledger check"
+check "subdir local git merge with spike on main allows merge and logs on main notice" \
+  "$(gate_stderr 'git merge feature/unreviewed' "$lp_local/sub")" \
+  "0 merge-gate: profile=spike on main — skipping review-gate ledger check"
+out="$(gate 'git push -f origin main' "$lp_local")"
+check "local repo with spike on main still denies force push to main" "${out%% *}" "2"
+
+# Committed 120000 symlink whose blob is valid spike YAML, plus regular sub/DEV_PROCESS.md, is denied from root and sub.
+lp_sym="$TMP/lp-sym"
+mkdir -p "$lp_sym/sub"
+git -C "$lp_sym" init -q -b main
+sym_blob="$(printf -- '---\ntracker: none\nprofile: spike\n---\n' | git -C "$lp_sym" hash-object -w --stdin)"
+git -C "$lp_sym" update-index --add --cacheinfo "120000,$sym_blob,DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile: spike\n---\n' >"$lp_sym/sub/DEV_PROCESS.md"
+git -C "$lp_sym" add sub/DEV_PROCESS.md
+git_t "$lp_sym" commit -q -m "symlink root and regular sub process"
+git -C "$lp_sym" checkout -q -b feature/sym
+git_t "$lp_sym" commit -q --allow-empty -m "sym change"
+git -C "$lp_sym" checkout -q main
+out="$(gate 'git merge feature/sym' "$lp_sym")"
+check "committed 120000 symlink with spike YAML blob is ignored and refused" "${out%% *}" "2"
+out="$(gate 'git merge feature/sym' "$lp_sym/sub")"
+check "subdir merge with root 120000 symlink and regular sub DEV_PROCESS.md is refused" "${out%% *}" "2"
+
+fail_mktemp_bin="$TMP/fail-mktemp-bin"
+mkdir -p "$fail_mktemp_bin"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$fail_mktemp_bin/mktemp"
+chmod +x "$fail_mktemp_bin/mktemp"
+out="$(PATH="$fail_mktemp_bin:$PATH" gate 'git merge feature/unreviewed' "$lp_local")"
+check "local merge fails closed when mktemp fails" "$out" "2 merge-gate: could not create temporary directory."
+out="$(PATH="$fail_mktemp_bin:$PATH" gate 'gh pr merge 12 --repo lp/repo' "$lp_gh")"
+check "gh pr merge fails closed when mktemp fails" "$out" "2 merge-gate: could not create temporary directory."
+
 echo "$pass passed, $fail failed"
 (( fail == 0 ))

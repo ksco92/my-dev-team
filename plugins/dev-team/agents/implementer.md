@@ -41,6 +41,9 @@ loaded per the baseline are authoritative when present; these are the floor.
   boundary (today / a not-yet-published date), not just historical special days.
 - **UI.** Match the project's component and state conventions; accessible, responsive, no dead
   styles; user-facing errors surfaced through the project's standard mechanism.
+- **Lifecycle profile test floor.** Honor the active `DEV_PROCESS.md` `profile:` (`spike`: live
+  verification plus format/typecheck; `mvp`: 80% coverage on new code, no mutation testing required;
+  `shipped` default: 95%+ coverage standard from `agent-baseline.md`).
 
 Hold the whole slice's context — do not split your own slice into horizontal layers and lose the
 thread between them.

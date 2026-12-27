@@ -26,7 +26,9 @@ Fable's cyber classifiers can refuse security-focused analysis.
 3. Treat tooling that can push to an external service (deploy scripts, publish lanes, App Store
    submission) as in scope even when it is "just a script" — a flag that sounds read-only is
    verified against the tool's actual code path, not its name.
-4. Report everything you find with confidence and severity; the orchestrator filters nothing — every
+4. Flag any unrequested `DEV_PROCESS.md` `profile:` downgrade (for example `shipped` to `mvp` or
+   `spike`) or gate-roster weakening in the PR diff as a blocking finding.
+5. Report everything you find with confidence and severity; the orchestrator filters nothing — every
    finding blocks.
 
 Read `<repo>/AGENTS.md` and `<repo>/CLAUDE.md` (if present), any

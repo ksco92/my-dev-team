@@ -341,10 +341,37 @@ await test("before_agent_start injects policy, process, and pi models into syste
   assert.ok(section.includes("# Harness policy (dev-team plugin)"));
   assert.ok(section.includes(`${PLUGIN}/context/`));
   assert.ok(section.includes("# Development process"));
+  assert.ok(section.includes("Profile: shipped | Gates: pr-reviewer, code-health, oss-reviewer, security-review, readme-writer"));
   assert.ok(section.includes("# Model routing (active harness: pi,"));
   assert.ok(section.includes("### pi"));
   assert.ok(!section.includes("### claude-code"));
   assert.ok(!section.includes("### antigravity"));
+});
+
+await test("before_agent_start passes mvp and spike profile headers through Pi session context", async () => {
+  const { handlers } = createHarness();
+  const fn = handlers.get("before_agent_start");
+  const mvpDir = path.join(TMP, "pi-prof-mvp");
+  const spikeDir = path.join(TMP, "pi-prof-spike");
+  fs.mkdirSync(mvpDir, { recursive: true });
+  fs.mkdirSync(spikeDir, { recursive: true });
+  fs.writeFileSync(path.join(mvpDir, "DEV_PROCESS.md"), "---\ntracker: none\nprofile: mvp\n---\n");
+  fs.writeFileSync(path.join(spikeDir, "DEV_PROCESS.md"), "---\ntracker: none\nprofile: spike\n---\n");
+
+  const mvpEvent = { systemPromptOptions: { sections: {} } };
+  await fn(mvpEvent, { cwd: mvpDir, hasUI: false });
+  assert.ok(mvpEvent.systemPromptOptions.sections["dev-team"].includes("Profile: mvp | Gates: pr-reviewer, security-review"));
+
+  const spikeEvent = { systemPromptOptions: { sections: {} } };
+  await fn(spikeEvent, { cwd: spikeDir, hasUI: false });
+  assert.ok(spikeEvent.systemPromptOptions.sections["dev-team"].includes("Profile: spike | Gates: none"));
+
+  const blockRes = await handlers.get("tool_call")(
+    { toolName: "bash", input: { command: "git push --force origin main" } },
+    { cwd: spikeDir },
+  );
+  assert.equal(blockRes?.block, true);
+  assert.ok(blockRes.reason.includes("merge-gate"));
 });
 
 await test("before_agent_start caches all 3 blocks per cwd and refreshes for a new cwd", async () => {

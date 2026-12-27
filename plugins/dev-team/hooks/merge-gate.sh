@@ -163,6 +163,26 @@ upstream_is_remote_trunk() {
   git -C "$repo_dir" rev-parse --symbolic-full-name '@{upstream}' 2>/dev/null \
     | grep -Eqx 'refs/remotes/[^/]+/(main|master)'
 }
+extract_committed_process() {
+  local dir="$1" ref="$2" dest="$3" mode
+  mode="$(git -C "$dir" ls-tree --full-tree "$ref" -- DEV_PROCESS.md 2>/dev/null | awk '{print $1}')"
+  [[ "$mode" == 100* ]] || return 1
+  git -C "$dir" show "${ref}:DEV_PROCESS.md" >"$dest/DEV_PROCESS.md" 2>/dev/null || {
+    rm -f "$dest/DEV_PROCESS.md"
+    return 1
+  }
+}
+check_ledger_with_proc() {
+  local tmp_proc="$1" source_desc="$2" repo="$3" id="$4" head="$5" deny_prefix="$6" deny_suffix="$7" ledger_out
+  ledger_out="$("$LEDGER" check "$repo" "$id" "$head" --repo-dir "$tmp_proc" 2>&1)" || {
+    rm -rf "$tmp_proc"
+    deny "${deny_prefix}: ${ledger_out}. ${deny_suffix}"
+  }
+  rm -rf "$tmp_proc"
+  if [[ "$ledger_out" == "$SPIKE_NO_GATES_MSG" ]]; then
+    echo "merge-gate: profile=spike $source_desc — skipping review-gate ledger check" >&2
+  fi
+}
 
 if (( is_git_merge )); then
   merge_ops=() skip=0
@@ -185,8 +205,15 @@ if (( is_git_merge )); then
     else
       repo="$(git -C "$repo_dir" rev-parse --show-toplevel 2>/dev/null)"
       head="$(git -C "$repo_dir" rev-parse "$branch" 2>/dev/null)" || deny "merge-gate: unknown branch '$branch'."
-      ledger_out="$("$LEDGER" check "$repo" "$branch" "$head" --repo-dir "$repo" 2>&1)" \
-        || deny "merge-gate: review gates not proven for $branch at ${head:0:12}: $ledger_out. A local branch→main merge is a PR for gate purposes — run all gates and record them."
+      tmp_proc="$(mktemp -d)" && [[ -n "$tmp_proc" && -d "$tmp_proc" ]] || deny "merge-gate: could not create temporary directory."
+      if extract_committed_process "$repo_dir" HEAD "$tmp_proc"; then
+        source_desc="on $current"
+      else
+        source_desc="from user DEV_PROCESS.md"
+      fi
+      check_ledger_with_proc "$tmp_proc" "$source_desc" "$repo" "$branch" "$head" \
+        "merge-gate: review gates not proven for $branch at ${head:0:12}" \
+        "A local branch→main merge is a PR for gate purposes — run all gates and record them."
     fi
   fi
 fi
@@ -266,27 +293,26 @@ if (( is_git_push )); then
 fi
 
 gate_pr() {
-  local repo="$1" pr="$2" head ledger_out checks bad tmp_proc origin_url repo_lc origin_lc
+  local repo="$1" pr="$2" head checks bad tmp_proc origin_url repo_lc origin_lc source_desc="from user DEV_PROCESS.md"
   head="$(gh pr view "$pr" --repo "$repo" --json headRefOid --jq .headRefOid 2>/dev/null)" \
     || deny "merge-gate: gh pr view $pr failed for $repo."
-  # Read repo-specific `gates:` only from the matching repo's default branch, never from an
-  # unmerged PR working tree or an unrelated cwd.
-  tmp_proc="$(mktemp -d)"
+  # Read repo-specific `profile:` and `gates:` only from committed main or master.
+  tmp_proc="$(mktemp -d)" && [[ -n "$tmp_proc" && -d "$tmp_proc" ]] || deny "merge-gate: could not create temporary directory."
   if [[ -n "$cwd" && -d "$cwd" ]]; then
     origin_url="$(git -C "$cwd" remote get-url origin 2>/dev/null || true)"
     repo_lc="$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')"
     origin_lc="$(printf '%s' "$origin_url" | tr '[:upper:]' '[:lower:]')"
     if [[ "$origin_lc" == *"/${repo_lc}" || "$origin_lc" == *"/${repo_lc}.git" || "$origin_lc" == *":${repo_lc}" || "$origin_lc" == *":${repo_lc}.git" ]]; then
-      git -C "$cwd" show origin/main:DEV_PROCESS.md >"$tmp_proc/DEV_PROCESS.md" 2>/dev/null \
-        || git -C "$cwd" show origin/master:DEV_PROCESS.md >"$tmp_proc/DEV_PROCESS.md" 2>/dev/null \
-        || rm -f "$tmp_proc/DEV_PROCESS.md"
+      if extract_committed_process "$cwd" origin/main "$tmp_proc"; then
+        source_desc="on main"
+      elif extract_committed_process "$cwd" origin/master "$tmp_proc"; then
+        source_desc="on master"
+      fi
     fi
   fi
-  ledger_out="$("$LEDGER" check "$repo" "$pr" "$head" --repo-dir "$tmp_proc" 2>&1)" || {
-    rm -rf "$tmp_proc"
-    deny "merge-gate: review gates not proven at head ${head:0:12}: $ledger_out. Run every gate on this head and record verdicts with gate-ledger before merging."
-  }
-  rm -rf "$tmp_proc"
+  check_ledger_with_proc "$tmp_proc" "$source_desc" "$repo" "$pr" "$head" \
+    "merge-gate: review gates not proven at head ${head:0:12}" \
+    "Run every gate on this head and record verdicts with gate-ledger before merging."
   # Owner-approved: a repo with no CI configured ("no checks reported") counts as an empty, green list.
   if ! checks="$(gh pr checks "$pr" --repo "$repo" --json name,bucket 2>&1)"; then
     if grep -qi "no checks reported" <<<"$checks"; then

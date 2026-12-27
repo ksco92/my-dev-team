@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
-# _config-home.sh — resolve user-tier DEV_PROCESS.md and gate-ledger paths.
+# _config-home.sh — resolve user-tier DEV_PROCESS.md and gate-ledger paths, plus shared gate constants.
 # Non-absolute overrides are ignored per the XDG Base Directory Specification.
+
+KNOWN_GATES=(pr-reviewer code-health oss-reviewer security-review readme-writer)
+# shellcheck disable=SC2034
+SPIKE_NO_GATES_MSG="profile=spike: no review gates required"
+
+is_known_gate() {
+  local g
+  for g in "${KNOWN_GATES[@]}"; do
+    [[ "$g" == "$1" ]] && return 0
+  done
+  return 1
+}
 
 # Print user-tier DEV_PROCESS.md candidates, one per line, in lookup order.
 dev_team_process_candidates() {

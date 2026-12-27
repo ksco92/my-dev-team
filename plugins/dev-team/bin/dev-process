@@ -4,6 +4,8 @@
 #   dev-process path [--repo <dir>]                                 the resolved file
 #   dev-process show [<section>|--without <section>] [--repo <dir>]  the file, one `## ` section ([a-z]+ prefix, exits 1 if absent), or minus one ([a-z0-9_-]+ word, exits 0)
 #   dev-process get <key> [--repo <dir>]                            one frontmatter value
+#   dev-process profile [--repo <dir>]                              resolved lifecycle profile (spike, mvp, or shipped)
+#   dev-process gates [--repo <dir>]                                effective required gates (one per line, or NONE for spike)
 #   dev-process models [--harness <name>] [--repo <dir>]            the resolved `## Models` section, or one harness
 #   dev-process models-path [--repo <dir>]                          the file supplying `## Models`
 #   dev-process model <harness> <role> [--repo <dir>]               model, effort, and backend for one role
@@ -147,6 +149,57 @@ awk_model_query() {
   ' <"$file"
 }
 
+get_frontmatter_key() {
+  awk -v key="$2" '
+    { sub(/\r$/, "") }
+    NR == 1 && $0 == "---" { fm = 1; next }
+    $0 == "---" { exit }
+    fm && index($0, key ":") == 1 { v = substr($0, length(key) + 2); gsub(/^[ \t]+|[ \t]+$/, "", v); print v; found = 1; exit }
+    END { exit !found }
+  ' <"$1"
+}
+
+resolve_profile() {
+  local file="$1" val="" rc=0
+  val="$(get_frontmatter_key "$file" profile)" || rc=$?
+  if (( rc != 0 )); then
+    printf 'shipped\n'
+    return 0
+  fi
+  case "$val" in
+    spike|mvp|shipped) printf '%s\n' "$val" ;;
+    "") echo "dev-process: empty frontmatter key 'profile' in $file" >&2; return 2 ;;
+    *) echo "dev-process: invalid profile '$val' in $file (expected spike, mvp, or shipped)" >&2; return 2 ;;
+  esac
+}
+
+parse_gate_list() {
+  local raw="$1" label="$2" token trimmed seen=" "
+  local -a tokens=() parsed=()
+  raw="$(printf '%s' "$raw" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  raw="${raw#[}"; raw="${raw%]}"
+  if [[ -n "$raw" ]]; then
+    IFS=',' read -r -a tokens <<<"$raw"
+  fi
+  for token in "${tokens[@]+"${tokens[@]}"}"; do
+    trimmed="$(printf '%s' "$token" | sed 's/^[[:space:]"'\'']*//; s/[[:space:]"'\'']*$//')"
+    [[ -n "$trimmed" ]] || continue
+    if ! is_known_gate "$trimmed"; then
+      echo "dev-process: unknown gate '$trimmed' in $label" >&2
+      return 2
+    fi
+    if [[ "$seen" != *" $trimmed "* ]]; then
+      parsed+=("$trimmed")
+      seen+="$trimmed "
+    fi
+  done
+  if (( ${#parsed[@]} == 0 )); then
+    echo "dev-process: $label is empty" >&2
+    return 2
+  fi
+  printf '%s\n' "${parsed[@]}"
+}
+
 resolve_models() {
   local f
   load_candidates
@@ -173,13 +226,30 @@ case "${1:-}" in
   get)
     (( $# == 2 )) && [[ -z "$harness" && -z "$without" ]] || usage
     file="$(resolve)"
-    awk -v key="$2" '
-      { sub(/\r$/, "") }
-      NR == 1 && $0 == "---" { fm = 1; next }
-      $0 == "---" { exit }
-      fm && index($0, key ":") == 1 { v = substr($0, length(key) + 2); gsub(/^[ \t]+|[ \t]+$/, "", v); print v; found = 1; exit }
-      END { exit !found }
-    ' <"$file" || die "no frontmatter key '$2' in $file" ;;
+    get_frontmatter_key "$file" "$2" || die "no frontmatter key '$2' in $file" ;;
+  profile)
+    (( $# == 1 )) && [[ -z "$harness" && -z "$without" ]] || usage
+    file="$(resolve)"
+    resolve_profile "$file" ;;
+  gates)
+    (( $# == 1 )) && [[ -z "$harness" && -z "$without" ]] || usage
+    if [[ -n "${GATE_LEDGER_GATES+x}" ]]; then
+      parse_gate_list "$GATE_LEDGER_GATES" "GATE_LEDGER_GATES"
+      exit $?
+    fi
+    file="$(resolve)"
+    prof="$(resolve_profile "$file")"
+    rc=0
+    raw="$(get_frontmatter_key "$file" gates)" || rc=$?
+    if (( rc == 0 )); then
+      parse_gate_list "$raw" "frontmatter 'gates' in $file"
+      exit $?
+    fi
+    case "$prof" in
+      spike) printf 'NONE\n' ;;
+      mvp) printf '%s\n' pr-reviewer security-review ;;
+      shipped) printf '%s\n' "${KNOWN_GATES[@]}" ;;
+    esac ;;
   models-path)
     (( $# == 1 )) && [[ -z "$harness" && -z "$without" ]] || usage
     resolve_models ;;
