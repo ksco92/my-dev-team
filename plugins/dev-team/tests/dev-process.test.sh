@@ -66,12 +66,16 @@ check "the hook neither prints nor names a symlinked repo file" "$(grep -c -e se
 usage_text="dev-process path [--repo <dir>]                                 the resolved file
 dev-process show [<section>|--without <section>] [--repo <dir>]  the file, one \`## \` section ([a-z]+ prefix, exits 1 if absent), or minus one ([a-z0-9_-]+ word, exits 0)
 dev-process get <key> [--repo <dir>]                            one frontmatter value
+dev-process profile [--repo <dir>]                              resolved lifecycle profile (spike, mvp, or shipped)
+dev-process gates [--repo <dir>]                                effective required gates (one per line, or NONE for spike)
 dev-process models [--harness <name>] [--repo <dir>]            the resolved \`## Models\` section, or one harness
 dev-process models-path [--repo <dir>]                          the file supplying \`## Models\`
 dev-process model <harness> <role> [--repo <dir>]               model, effort, and backend for one role"
 for argv in \
   "path --repo $TMP/missing" "path --repo=$repo" "path --bogus" "show --bogus" "get --bogus" \
   "path extra" "show tracker extra" "get tracker host" "get" "" "bogus" \
+  "profile extra" "profile --harness claude-code" "profile --without models" \
+  "gates extra" "gates --harness claude-code" "gates --without models" \
   "path --harness claude-code" "show --harness claude-code" "get tracker --harness claude-code" \
   "models-path --harness claude-code" "models-path extra" "models extra" "models --harness" \
   "models --bogus" "model" "model claude-code" "model claude-code low extra" \
@@ -568,7 +572,9 @@ out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$repo
 check "process block names the resolved file" "$(head -1 <<<"$out")" "# Development process (resolved from $repo/DEV_PROCESS.md)"
 out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR='' "$HOOK" process <<<"{\"cwd\":\"$repo\"}")"
 check "process block header follows the stdin cwd" "$(head -1 <<<"$out")" "# Development process (resolved from $repo/DEV_PROCESS.md)"
-check "process block body follows the stdin cwd" "$(tail -n +3 <<<"$out")" "$(cat "$repo/DEV_PROCESS.md")"
+check "process block emits profile and gates header line" "$(sed -n '2p' <<<"$out")" \
+  "Profile: shipped | Gates: pr-reviewer, code-health, oss-reviewer, security-review, readme-writer"
+check "process block body follows the stdin cwd" "$(tail -n +4 <<<"$out")" "$(cat "$repo/DEV_PROCESS.md")"
 check "default process block is inlined and expanded" \
   "$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$long_root" CLAUDE_PROJECT_DIR="$bare" "$HOOK" process </dev/null | grep -c -e '^Not inlined' -e 'CLAUDE_PLUGIN_ROOT')" "0"
 big="$TMP/big dir"
@@ -804,6 +810,73 @@ check "relative DEV_TEAM_HOME is ignored and falls through to absolute XDG_CONFI
   "$(cd "$rel_cwd" && HOME="$gen_home" XDG_CONFIG_HOME="$gen_xdg" DEV_TEAM_HOME="rel-dth" "$DP" path --repo "$bare")" "$gen_xdg/dev-team/DEV_PROCESS.md"
 check "relative DEV_TEAM_HOME does not isolate from legacy ~/.claude/" \
   "$(cd "$rel_cwd" && HOME="$gen_nomodels_home" DEV_TEAM_HOME="rel-dth" "$DP" models-path --repo "$bare")" "$gen_nomodels_home/.claude/DEV_PROCESS.md"
+
+# Lifecycle profiles and gate-roster precedence: GATE_LEDGER_GATES > gates: > profile:.
+prof_dir="$TMP/profiles"
+mkdir -p "$prof_dir/absent" "$prof_dir/spike" "$prof_dir/mvp" "$prof_dir/shipped" \
+  "$prof_dir/empty-prof" "$prof_dir/bad-prof" "$prof_dir/spike-override" \
+  "$prof_dir/mvp-override" "$prof_dir/empty-gates" "$prof_dir/empty-list-gates" \
+  "$prof_dir/unknown-gate" "$prof_dir/dup-gates" "$prof_dir/bad-prof-with-gates"
+printf -- '---\ntracker: none\n---\n' >"$prof_dir/absent/DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile: spike\n---\n' >"$prof_dir/spike/DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile: mvp\n---\n' >"$prof_dir/mvp/DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile: shipped\n---\n' >"$prof_dir/shipped/DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile:\n---\n' >"$prof_dir/empty-prof/DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile: enterprise\n---\n' >"$prof_dir/bad-prof/DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile: spike\ngates: security-review\n---\n' >"$prof_dir/spike-override/DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile: mvp\ngates: [pr-reviewer, code-health]\n---\n' >"$prof_dir/mvp-override/DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile: spike\ngates:\n---\n' >"$prof_dir/empty-gates/DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile: mvp\ngates: []\n---\n' >"$prof_dir/empty-list-gates/DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile: mvp\ngates: pr-reviewer, bogus\n---\n' >"$prof_dir/unknown-gate/DEV_PROCESS.md"
+printf -- '---\ntracker: none\ngates: pr-reviewer, pr-reviewer, security-review\n---\n' >"$prof_dir/dup-gates/DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile: bogus\ngates: pr-reviewer\n---\n' >"$prof_dir/bad-prof-with-gates/DEV_PROCESS.md"
+
+all_five="$(printf '%s\n' pr-reviewer code-health oss-reviewer security-review readme-writer)"
+mvp_two="$(printf '%s\n' pr-reviewer security-review)"
+check "absent profile defaults to shipped" "$(HOME="$empty_home" "$DP" profile --repo "$prof_dir/absent")" "shipped"
+check "absent profile resolves all five gates" "$(HOME="$empty_home" "$DP" gates --repo "$prof_dir/absent")" "$all_five"
+check "profile spike prints spike" "$(HOME="$empty_home" "$DP" profile --repo "$prof_dir/spike")" "spike"
+check "profile spike resolves NONE" "$(HOME="$empty_home" "$DP" gates --repo "$prof_dir/spike")" "NONE"
+check "profile mvp prints mvp" "$(HOME="$empty_home" "$DP" profile --repo "$prof_dir/mvp")" "mvp"
+check "profile mvp resolves pr-reviewer and security-review" "$(HOME="$empty_home" "$DP" gates --repo "$prof_dir/mvp")" "$mvp_two"
+check "profile shipped prints shipped" "$(HOME="$empty_home" "$DP" profile --repo "$prof_dir/shipped")" "shipped"
+check "profile shipped resolves all five gates" "$(HOME="$empty_home" "$DP" gates --repo "$prof_dir/shipped")" "$all_five"
+check "explicit gates overrides profile spike" "$(HOME="$empty_home" "$DP" gates --repo "$prof_dir/spike-override")" "security-review"
+check "explicit bracketed gates overrides profile mvp" \
+  "$(HOME="$empty_home" "$DP" gates --repo "$prof_dir/mvp-override")" "$(printf '%s\n' pr-reviewer code-health)"
+check "duplicate gates are deduplicated in order" \
+  "$(HOME="$empty_home" "$DP" gates --repo "$prof_dir/dup-gates")" "$mvp_two"
+check "GATE_LEDGER_GATES overrides profile spike" \
+  "$(HOME="$empty_home" GATE_LEDGER_GATES="pr-reviewer" "$DP" gates --repo "$prof_dir/spike")" "pr-reviewer"
+check "GATE_LEDGER_GATES overrides explicit gates" \
+  "$(HOME="$empty_home" GATE_LEDGER_GATES="code-health,readme-writer" "$DP" gates --repo "$prof_dir/spike-override")" \
+  "$(printf '%s\n' code-health readme-writer)"
+
+for case_dir in empty-prof bad-prof; do
+  HOME="$empty_home" "$DP" profile --repo "$prof_dir/$case_dir" >/dev/null 2>&1
+  check "dev-process profile fails closed on $case_dir with exit 2" "$?" "2"
+  HOME="$empty_home" "$DP" gates --repo "$prof_dir/$case_dir" >/dev/null 2>&1
+  check "dev-process gates fails closed on $case_dir with exit 2" "$?" "2"
+done
+for case_dir in empty-gates empty-list-gates unknown-gate bad-prof-with-gates; do
+  HOME="$empty_home" "$DP" gates --repo "$prof_dir/$case_dir" >/dev/null 2>&1
+  check "dev-process gates fails closed on $case_dir with exit 2" "$?" "2"
+done
+for bad_env in "" "   " "[]" "NONE" "bogus"; do
+  HOME="$empty_home" GATE_LEDGER_GATES="$bad_env" "$DP" gates --repo "$prof_dir/shipped" >/dev/null 2>&1
+  check "dev-process gates fails closed on GATE_LEDGER_GATES='$bad_env' with exit 2" "$?" "2"
+done
+
+check "session-context process emits spike profile header" \
+  "$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$prof_dir/spike" "$HOOK" process </dev/null | sed -n '2p')" \
+  "Profile: spike | Gates: none"
+check "session-context process emits mvp profile header" \
+  "$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$prof_dir/mvp" "$HOOK" process </dev/null | sed -n '2p')" \
+  "Profile: mvp | Gates: pr-reviewer, security-review"
+out="$(HOME="$empty_home" CLAUDE_PLUGIN_ROOT="$PLUGIN" CLAUDE_PROJECT_DIR="$prof_dir/bad-prof" "$HOOK" process </dev/null)"
+check "session-context process exits 0 on invalid profile" "$?" "0"
+check "session-context process flags invalid profile in header" \
+  "$(sed -n '2p' <<<"$out")" "Profile: invalid (check DEV_PROCESS.md frontmatter)"
 
 echo "$pass passed, $fail failed"
 (( fail == 0 ))

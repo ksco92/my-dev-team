@@ -35,10 +35,10 @@ check "the ledger holds both gates" "$(jq -c '.gates | keys' "$ledger")" '["code
 "$GL" record a/b 1 code-health PASS 0 h2 opus >/dev/null
 check "a record at a new head resets the ledger to one gate" "$(jq -c '.gates | keys' "$ledger")" '["code-health"]'
 check "a record at a new head gives a third history line" "$(wc -l <"$hist" | tr -d ' ')" "3"
-check "each history line has the eight keys" \
-  "$(jq -c 'keys' "$hist" | sort -u)" '["at","findings","gate","head","id","model","repo","verdict"]'
+check "each history line has the nine keys" \
+  "$(jq -c 'keys' "$hist" | sort -u)" '["at","findings","gate","head","id","model","profile","repo","verdict"]'
 check "a history line holds the call's values" \
-  "$(head -1 "$hist" | jq -c 'del(.at)')" '{"repo":"a/b","id":"1","head":"h1","gate":"code-health","verdict":"FAIL","findings":2,"model":"opus"}'
+  "$(head -1 "$hist" | jq -c 'del(.at)')" '{"repo":"a/b","id":"1","head":"h1","gate":"code-health","verdict":"FAIL","findings":2,"model":"opus","profile":"shipped"}'
 check "the history line's time is the ledger entry's time" "$(tail -1 "$hist" | jq -r .at)" "$(jq -r '.gates["code-health"].at' "$ledger")"
 
 "$GL" record a/b 2 pr-reviewer FAIL 1 h3 opus >/dev/null
@@ -328,6 +328,49 @@ for sym_case in dir ledger; do
   check "stats deduplicates symlinked $sym_case (repo)" \
     "$(unenv HOME="$s_home" "$GL" stats sym/repo | grep -c "$(tab sym/repo 1 1 5 0)")" "1"
 done
+
+# Lifecycle profiles: spike, mvp, shipped, explicit override, and profile recording.
+prof_mvp="$TMP/prof-mvp"
+prof_shipped="$TMP/prof-shipped"
+prof_spike="$TMP/prof-spike"
+prof_spike_override="$TMP/prof-spike-override"
+prof_spike_empty="$TMP/prof-spike-empty"
+prof_bad="$TMP/prof-bad"
+mkdir -p "$prof_mvp" "$prof_shipped" "$prof_spike" "$prof_spike_override" "$prof_spike_empty" "$prof_bad"
+printf -- '---\ntracker: none\nprofile: mvp\n---\n' >"$prof_mvp/DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile: shipped\n---\n' >"$prof_shipped/DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile: spike\n---\n' >"$prof_spike/DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile: spike\ngates: security-review\n---\n' >"$prof_spike_override/DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile: spike\ngates:\n---\n' >"$prof_spike_empty/DEV_PROCESS.md"
+printf -- '---\ntracker: none\nprofile: invalid\n---\n' >"$prof_bad/DEV_PROCESS.md"
+
+"$GL" record prof/mvp 1 pr-reviewer PASS 0 hmvp1 sonnet --repo-dir "$prof_mvp" >/dev/null
+"$GL" record prof/mvp 1 security-review PASS 0 hmvp1 opus --repo-dir "$prof_mvp" >/dev/null
+check "mvp profile passes check with only pr-reviewer and security-review PASS" \
+  "$("$GL" check prof/mvp 1 hmvp1 --repo-dir "$prof_mvp" >/dev/null 2>&1; echo $?)" "0"
+check "shipped profile fails check with only pr-reviewer and security-review PASS" \
+  "$("$GL" check prof/mvp 1 hmvp1 --repo-dir "$prof_shipped" >/dev/null 2>&1; echo $?)" "1"
+check "record --repo-dir stores resolved profile in ledger JSON" \
+  "$(jq -r .profile "$GATE_LEDGER_ROOT/prof__mvp/1.json")" "mvp"
+check "record --repo-dir stores resolved profile in history JSONL" \
+  "$(tail -1 "$GATE_LEDGER_ROOT/prof__mvp/1.history.jsonl" | jq -r .profile)" "mvp"
+check "record with nonexistent --repo-dir fails closed with exit 2" \
+  "$("$GL" record prof/mvp 2 pr-reviewer PASS 0 hmvp2 sonnet --repo-dir "$TMP/no-such-dir" >/dev/null 2>&1; echo $?)" "2"
+check "record with invalid profile --repo-dir fails closed with exit 2" \
+  "$("$GL" record prof/mvp 2 pr-reviewer PASS 0 hmvp2 sonnet --repo-dir "$prof_bad" >/dev/null 2>&1; echo $?)" "2"
+
+spike_out="$("$GL" check prof/spike 99 hsp1 --repo-dir "$prof_spike")"
+check "spike profile check exits 0 with no ledger required" "$?" "0"
+check "spike profile check prints no-gates message" "$spike_out" "profile=spike: no review gates required"
+check "spike profile with explicit gates: security-review fails without ledger" \
+  "$("$GL" check prof/spike-ov 1 hsp2 --repo-dir "$prof_spike_override" >/dev/null 2>&1; echo $?)" "1"
+"$GL" record prof/spike-ov 1 security-review PASS 0 hsp2 opus --repo-dir "$prof_spike_override" >/dev/null
+check "spike profile with explicit gates: security-review passes once security-review PASS" \
+  "$("$GL" check prof/spike-ov 1 hsp2 --repo-dir "$prof_spike_override" >/dev/null 2>&1; echo $?)" "0"
+check "spike profile with empty explicit gates fails closed with exit 2" \
+  "$("$GL" check prof/spike 99 hsp1 --repo-dir "$prof_spike_empty" >/dev/null 2>&1; echo $?)" "2"
+check "invalid profile fails closed with exit 2" \
+  "$("$GL" check prof/mvp 1 hmvp1 --repo-dir "$prof_bad" >/dev/null 2>&1; echo $?)" "2"
 
 echo "$pass passed, $fail failed"
 (( fail == 0 ))

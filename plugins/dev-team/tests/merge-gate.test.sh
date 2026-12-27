@@ -562,5 +562,119 @@ touch "$mg_root/.bypass"
 check "GATE_LEDGER_ROOT .bypass allows" \
   "$(run_env 'gh pr merge 99 --repo o/none' "$TMP" HOME="$mg_home" DEV_TEAM_HOME="$mg_dth" GATE_LEDGER_ROOT="$mg_root")" "0 "
 
+# Lifecycle profiles: anti-tamper resolution from main/master, mvp 2-gate pass, spike skip + stderr notice + CI/push guards.
+gate_stderr() {
+  local cmd="$1" cwd="$2" err_file="$TMP/gate-stderr" rc
+  shift 2
+  jq -n --arg c "$cmd" --arg d "$cwd" '{tool_input: {command: $c}, cwd: $d}' \
+    | env "$@" PATH="$TMP/bin:$PATH" bash "$PLUGIN/hooks/merge-gate.sh" >/dev/null 2>"$err_file"
+  rc=$?
+  printf '%s %s' "$rc" "$(cat "$err_file")"
+}
+
+lp_gh="$TMP/lp-gh"
+mkdir -p "$lp_gh"
+git -C "$lp_gh" init -q -b main
+git -C "$lp_gh" remote add origin https://github.com/lp/repo.git
+printf -- '---\ntracker: none\nhost: github\nworkspace: branch-in-place\nmerge_method: squash\nprofile: shipped\n---\n' >"$lp_gh/DEV_PROCESS.md"
+git -C "$lp_gh" add DEV_PROCESS.md
+git_t "$lp_gh" commit -q -m "shipped on main"
+git -C "$lp_gh" update-ref refs/remotes/origin/main HEAD
+git -C "$lp_gh" checkout -q -b pr-downgrade
+printf -- '---\ntracker: none\nhost: github\nworkspace: branch-in-place\nmerge_method: squash\nprofile: spike\n---\n' >"$lp_gh/DEV_PROCESS.md"
+git -C "$lp_gh" add DEV_PROCESS.md
+git_t "$lp_gh" commit -q -m "attempt downgrade to spike"
+
+out="$(gate 'gh pr merge 10 --repo lp/repo' "$lp_gh")"
+check "PR branch downgrading shipped to spike is still refused on gh pr merge" "${out%% *}" "2"
+out="$(gate 'gh api -X PUT repos/lp/repo/pulls/10/merge' "$lp_gh")"
+check "PR branch downgrading shipped to spike is still refused on gh api merge" "${out%% *}" "2"
+
+# Promote origin/main to mvp: 1 gate refused, 2 required gates (pr-reviewer + security-review) allowed.
+git -C "$lp_gh" checkout -q main
+printf -- '---\ntracker: none\nhost: github\nworkspace: branch-in-place\nmerge_method: squash\nprofile: mvp\n---\n' >"$lp_gh/DEV_PROCESS.md"
+git -C "$lp_gh" add DEV_PROCESS.md
+git_t "$lp_gh" commit -q -m "mvp on main"
+git -C "$lp_gh" update-ref refs/remotes/origin/main HEAD
+"$LEDGER" record lp/repo 11 pr-reviewer PASS 0 "$STUB_HEAD" sonnet >/dev/null
+out="$(gate 'gh pr merge 11 --repo lp/repo' "$lp_gh")"
+check "mvp on origin/main refuses merge with only pr-reviewer PASS" "${out%% *}" "2"
+"$LEDGER" record lp/repo 11 security-review PASS 0 "$STUB_HEAD" opus >/dev/null
+check "mvp on origin/main allows merge with pr-reviewer and security-review PASS" \
+  "$(gate 'gh pr merge 11 --repo lp/repo' "$lp_gh")" "0 "
+
+# Set origin/main to spike: allows merge without ledger + stderr notice, still checks CI and denies force/delete pushes.
+printf -- '---\ntracker: none\nhost: github\nworkspace: branch-in-place\nmerge_method: squash\nprofile: spike\n---\n' >"$lp_gh/DEV_PROCESS.md"
+git -C "$lp_gh" add DEV_PROCESS.md
+git_t "$lp_gh" commit -q -m "spike on main"
+git -C "$lp_gh" update-ref refs/remotes/origin/main HEAD
+check "spike on origin/main allows gh pr merge without ledger and logs stderr notice" \
+  "$(gate_stderr 'gh pr merge 12 --repo lp/repo' "$lp_gh")" \
+  "0 merge-gate: profile=spike on main — skipping review-gate ledger check"
+out="$(gate 'gh pr merge 12 --repo lp/repo' "$lp_gh" STUB_PR_CHECKS_RC=0 STUB_PR_CHECKS_OUT='[{"name":"validate","bucket":"fail"}]')"
+check "spike on origin/main still enforces CI checks" "${out%% *}" "2"
+out="$(gate 'git push --force origin main' "$lp_gh")"
+check "spike on origin/main still denies force push to main" "${out%% *}" "2"
+out="$(gate 'git push origin :main' "$lp_gh")"
+check "spike on origin/main still denies delete push to main" "${out%% *}" "2"
+
+# Local git merge anti-tamper: reads committed HEAD:DEV_PROCESS.md, never feature branch or uncommitted edit.
+lp_local="$TMP/lp-local"
+mkdir -p "$lp_local"
+git -C "$lp_local" init -q -b main
+printf -- '---\ntracker: none\nhost: none\nworkspace: branch-in-place\nmerge_method: merge\nprofile: shipped\n---\n' >"$lp_local/DEV_PROCESS.md"
+git -C "$lp_local" add DEV_PROCESS.md
+git_t "$lp_local" commit -q -m "shipped local main"
+git -C "$lp_local" checkout -q -b feature/down
+printf -- '---\ntracker: none\nhost: none\nworkspace: branch-in-place\nmerge_method: merge\nprofile: spike\n---\n' >"$lp_local/DEV_PROCESS.md"
+git -C "$lp_local" add DEV_PROCESS.md
+git_t "$lp_local" commit -q -m "branch downgrade"
+git -C "$lp_local" checkout -q main
+out="$(gate 'git merge feature/down' "$lp_local")"
+check "local git merge refuses branch downgrading shipped to spike" "${out%% *}" "2"
+
+printf -- '---\ntracker: none\nhost: none\nworkspace: branch-in-place\nmerge_method: merge\nprofile: spike\n---\n' >"$lp_local/DEV_PROCESS.md"
+out="$(gate 'git merge feature/down' "$lp_local")"
+check "local git merge refuses uncommitted edit downgrading main to spike" "${out%% *}" "2"
+git -C "$lp_local" checkout -q -- DEV_PROCESS.md
+
+# Local main committed with mvp allows merge with 2 gates.
+printf -- '---\ntracker: none\nhost: none\nworkspace: branch-in-place\nmerge_method: merge\nprofile: mvp\n---\n' >"$lp_local/DEV_PROCESS.md"
+git -C "$lp_local" add DEV_PROCESS.md
+git_t "$lp_local" commit -q -m "mvp local main"
+lp_local_key="$(git -C "$lp_local" rev-parse --show-toplevel)"
+lp_down_head="$(git -C "$lp_local" rev-parse feature/down)"
+"$LEDGER" record "$lp_local_key" feature/down pr-reviewer PASS 0 "$lp_down_head" sonnet >/dev/null
+"$LEDGER" record "$lp_local_key" feature/down security-review PASS 0 "$lp_down_head" opus >/dev/null
+check "local git merge with mvp on main allows merge with 2 PASS gates" \
+  "$(gate 'git merge feature/down' "$lp_local")" "0 "
+
+# Local main committed with spike allows merge without ledger + stderr notice, still denies force push.
+printf -- '---\ntracker: none\nhost: none\nworkspace: branch-in-place\nmerge_method: merge\nprofile: spike\n---\n' >"$lp_local/DEV_PROCESS.md"
+git -C "$lp_local" add DEV_PROCESS.md
+git_t "$lp_local" commit -q -m "spike local main"
+git -C "$lp_local" checkout -q -b feature/unreviewed
+git_t "$lp_local" commit -q --allow-empty -m "unreviewed spike commit"
+git -C "$lp_local" checkout -q main
+check "local git merge with spike on main allows merge without ledger and logs stderr notice" \
+  "$(gate_stderr 'git merge feature/unreviewed' "$lp_local")" \
+  "0 merge-gate: profile=spike on main — skipping review-gate ledger check"
+out="$(gate 'git push -f origin main' "$lp_local")"
+check "local repo with spike on main still denies force push to main" "${out%% *}" "2"
+
+# Committed symlink DEV_PROCESS.md on main pointing to a spike file is ignored (fails closed to shipped).
+lp_sym="$TMP/lp-sym"
+mkdir -p "$lp_sym"
+printf -- '---\ntracker: none\nprofile: spike\n---\n' >"$TMP/outside-spike.md"
+git -C "$lp_sym" init -q -b main
+ln -s "$TMP/outside-spike.md" "$lp_sym/DEV_PROCESS.md"
+git -C "$lp_sym" add DEV_PROCESS.md
+git_t "$lp_sym" commit -q -m "symlink process"
+git -C "$lp_sym" checkout -q -b feature/sym
+git_t "$lp_sym" commit -q --allow-empty -m "sym change"
+git -C "$lp_sym" checkout -q main
+out="$(gate 'git merge feature/sym' "$lp_sym")"
+check "committed symlink DEV_PROCESS.md pointing to spike is ignored and refused" "${out%% *}" "2"
+
 echo "$pass passed, $fail failed"
 (( fail == 0 ))
