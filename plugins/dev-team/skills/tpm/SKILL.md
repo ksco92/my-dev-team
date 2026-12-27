@@ -37,6 +37,12 @@ re-read with `--repo <dir>` after changing repos).
 
 ## Phase 1 — Requirements
 
+Read the active lifecycle profile with `${CLAUDE_PLUGIN_ROOT}/bin/dev-process profile` and effective
+gates with `${CLAUDE_PLUGIN_ROOT}/bin/dev-process gates` (also shown in the SessionStart process
+header). The resolved profile (`spike`, `mvp`, or `shipped`, default `shipped`) governs ticket depth
+(Phase 3), implementer test/coverage floors (Phase 4), and gate dispatch and blocking bars (Phase
+5).
+
 When the request is an unvalidated product idea or lacks a Product Brief under `./docs/product/`,
 recommend running `/pm` first before decomposing.
 
@@ -114,9 +120,11 @@ implementation is far cheaper than catching it in review.
 Create one ticket per approved slice (the process file's Create ticket operation), from the ticket
 body template in its Tracker section, with the component. Record its difficulty and priority
 (`p0`–`p2`) with the Set difficulty / priority operation and its blockers with the Link dependencies
-operation. The ticket carries every heading in the contract's Create ticket row
-(`${CLAUDE_PLUGIN_ROOT}/context/dev-process-contract.md`), or the tracker's native equivalent; amend
-a ticket lacking one before dispatch (Amend ticket operation).
+operation. Ticket depth scales with the active profile: `shipped` carries every heading in the
+contract's Create ticket row (`${CLAUDE_PLUGIN_ROOT}/context/dev-process-contract.md`), or the
+tracker's native equivalent (amend a ticket lacking one before dispatch via the Amend ticket
+operation); `mvp` uses a lightweight ticket (Context, Requirements, Acceptance Criteria, Out of
+Scope); `spike` uses a lightweight ticket or the approved slice list inline (tickets optional).
 
 Specification depth follows the tier because the implementer's capability does. `trivial`: a
 closed-world contract specifying four concrete elements: a closed `Files to read` and
@@ -231,12 +239,14 @@ runs its diff vulnerability review directly without Claude Code's built-in `secu
 If `SubagentStop` is not active or trusted, verify each gate's `GATE / VERDICT / HEAD / FINDINGS`
 block before calling `gate-ledger record`.
 
-Every implementer brief, at any tier, carries the comment budget from
-`${CLAUDE_PLUGIN_ROOT}/context/agent-baseline.md` in one line: doc comments sized to the item, tests
-as the only evidence, no single-use one-statement helpers, and a pre-push check that comment lines
-stay well under code lines in every touched file. A `trivial` or `low` brief also names the
-code-economy section of the baseline explicitly; `trivial` and `low` slices are where an over-build
-is cheapest to prevent.
+Every implementer brief, at any tier, carries two standing lines: the active lifecycle profile and
+its test/coverage floor (`spike`: live verification + format/typecheck; `mvp`: 80% coverage on new
+code, no mutation testing required; `shipped`: 95%+ standard), and the comment budget from
+`${CLAUDE_PLUGIN_ROOT}/context/agent-baseline.md` (doc comments sized to the item, tests as the only
+evidence, no single-use one-statement helpers, and a pre-push check that comment lines stay well
+under code lines in every touched file). A `trivial` or `low` brief also names the code-economy
+section of the baseline explicitly; `trivial` and `low` slices are where an over-build is cheapest
+to prevent.
 
 ## Phase 5 — Gates, fix loop, merge
 
@@ -251,17 +261,23 @@ policy file, a skill file or doc comments; re-read `${CLAUDE_PLUGIN_ROOT}/contex
 You drive this for every PR, including a local branch→main merge in a repo with no remote — that
 merge _is_ the PR for gate purposes, and the hook guards `git merge` on main the same way.
 
-### 5.1 The five gates
+### 5.1 The review gates
 
-Before launching any review gates on a PR head (both the first round and every fix round), run
+Resolve the required gate roster with `${CLAUDE_PLUGIN_ROOT}/bin/dev-process gates` (precedence:
+`GATE_LEDGER_GATES > gates: > profile:`). When `DEV_PROCESS.md` committed on `main` or `master`
+declares `profile: spike` with no explicit gate override (`dev-process gates` prints `NONE`), skip
+`preflight-scan`, LLM review gates, and ledger recording for merges writing to `main` or `master`,
+and proceed to 5.3 (CI status and `main`/`master` push protections still apply).
+
+Otherwise, before launching any review gates on a PR head (both the first round and every fix
+round), run
 `${CLAUDE_PLUGIN_ROOT}/bin/preflight-scan --scope=diff --base <base-ref> --repo <worktree|probe>` as
 a pre-gate check. If it exits non-zero, send its findings straight back to the implementer without
-spawning the five LLM review gates, and re-run it after the fix push until it exits `0`.
+spawning the LLM review gates, and re-run it after the fix push until it exits `0`.
 
-Run every required gate on the PR head, in parallel where the mechanism allows. By default all five
-gates run; a repository may configure a subset via the optional `gates:` key in its `DEV_PROCESS.md`
-frontmatter (read by `gate-ledger check --repo-dir`). Reviewer tier ≥ implementer tier always. `D`
-is the slice's difficulty tag.
+Run every required gate on the PR head, in parallel where the mechanism allows (`shipped`: all five
+gates; `mvp`: `pr-reviewer` and `security-review`; or the explicit `gates:` / `GATE_LEDGER_GATES`
+override). Reviewer tier ≥ implementer tier always. `D` is the slice's difficulty tag.
 
 | Gate          | Agent / mechanism                                                                                                                                                                                                          | Role in `## Models`                                                                                                |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -282,13 +298,14 @@ void.
 Record each verdict as it lands — this is what the merge hook reads:
 
 ```
-${CLAUDE_PLUGIN_ROOT}/bin/gate-ledger record <repo-key> <change-id> <gate> <PASS|FAIL|BLOCKED> <findings> <head-sha> <model>
+${CLAUDE_PLUGIN_ROOT}/bin/gate-ledger record <repo-key> <change-id> <gate> <PASS|FAIL|BLOCKED> <findings> <head-sha> <model> [--repo-dir <dir>]
 ```
 
 `<repo-key>` and `<change-id>` are what the process file's Repo key operation names. Gate names:
 `pr-reviewer code-health oss-reviewer security-review readme-writer`. `<model>` is
-`<model>@<effort>` when effort is set, else `<model>`. A record at a new head resets the others;
-every gate is re-recorded at the new head, by a re-run or by the 5.2 carry proof.
+`<model>@<effort>` when effort is set, else `<model>`. Optional `--repo-dir <dir>` records the
+resolved `profile` alongside the verdict. A record at a new head resets the others; every gate is
+re-recorded at the new head, by a re-run or by the 5.2 carry proof.
 
 Gate a PR on its own diff. Repo-level findings a full-scope pass surfaces in files the PR never
 touched become a follow-up ticket (File a follow-up operation) with their own fix PR — otherwise
@@ -296,15 +313,17 @@ nothing merges until the whole repo is pristine and the nits-block policy deadlo
 
 ### 5.2 Fix until clean
 
-Merge every gate's findings into one set. Any finding at any severity blocks — nits included. Items
-a gate lists under `UNREPRODUCED` stay out of the fix brief. Send the whole set to the slice's
-implementer at its current tier as a fix brief quoting each `file:line` (prefer `SendMessage` to the
-same agent — it keeps its context — over relaunching). Re-run the gates on the new head. Two proofs
-carry every gate's verdict to the new head without a re-run: when a cycle's only prescribed change
-is mechanical (delete these lines, fix this PR body), a deterministic diff proof
-(`git diff -w old..new` shows exactly the prescribed edit); and for a clean rebase, per-path
-object-hash equality for every file the PR touches, onto a main that added no file or CI leg the PR
-must pass. Anything with semantic content re-runs every gate.
+Merge every gate's blocking findings into one set. Blocking follows the active profile: under
+`shipped`, any finding at any severity blocks (nits included); under `mvp`, Critical, Major, and all
+security findings block while Minor nits are noted without blocking (unrequested `DEV_PROCESS.md`
+`profile:` downgrades always block). Items a gate lists under `UNREPRODUCED` stay out of the fix
+brief. Send the whole set to the slice's implementer at its current tier as a fix brief quoting each
+`file:line` (prefer `SendMessage` to the same agent — it keeps its context — over relaunching).
+Re-run the gates on the new head. Two proofs carry every gate's verdict to the new head without a
+re-run: when a cycle's only prescribed change is mechanical (delete these lines, fix this PR body),
+a deterministic diff proof (`git diff -w old..new` shows exactly the prescribed edit); and for a
+clean rebase, per-path object-hash equality for every file the PR touches, onto a main that added no
+file or CI leg the PR must pass. Anything with semantic content re-runs every gate.
 
 A fix brief never prescribes prose. A finding that asks why something is safe, correct, or
 equivalent is briefed as "add a test", "tighten the type", or "one-line pointer to where the proof
@@ -326,13 +345,15 @@ history, and the last attempt. Do not merge.
 ### 5.3 Merge
 
 The merge is deterministic, not a verdict: in the forms it guards, the hook at
-`${CLAUDE_PLUGIN_ROOT}/hooks/merge-gate.sh` refuses the merge unless the ledger shows all five gates
-PASS with zero findings at the PR's current head; what it checks per form is stated in
-`${CLAUDE_PLUGIN_ROOT}/context/dev-process-contract.md`. Required checks are the project's, stated
-in the process file (default: lint · tests · coverage ≥ standard · build · package dry-run where
-applicable); a repo with no CI runs its own lint/test/build locally and you record them in the PR
-before merging. When the hook denies, its reason names what is missing — run that, don't work around
-it.
+`${CLAUDE_PLUGIN_ROOT}/hooks/merge-gate.sh` refuses the merge unless the ledger shows every required
+gate (`dev-process gates` resolved from `main` or `master`) PASS with zero findings at the PR's
+current head (or `profile=spike: no review gates required` when `DEV_PROCESS.md` on `main` or
+`master` declares `profile: spike` with no explicit gate override); what it checks per form is
+stated in `${CLAUDE_PLUGIN_ROOT}/context/dev-process-contract.md`. Required checks are the
+project's, stated in the process file (default: lint · tests · coverage ≥ standard · build · package
+dry-run where applicable); a repo with no CI runs its own lint/test/build locally and you record
+them in the PR before merging. When the hook denies, its reason names what is missing — run that,
+don't work around it.
 
 Before every Merge, whatever its form, file the items the gates listed under `UNREPRODUCED` as one
 follow-up per change (File a follow-up operation), titled `Audit: <change>` on a host tracker or

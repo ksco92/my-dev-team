@@ -3,6 +3,8 @@ tracker:
 host:
 workspace:
 merge_method:
+# profile: shipped  # optional: spike | mvp | shipped (default: shipped)
+# gates:            # optional: overrides profile default gate roster
 ---
 
 # Development process
@@ -93,8 +95,8 @@ Change body template:
 <!-- prettier-ignore -->
 | Operation | Command / rule | Hint |
 | --- | --- | --- |
-| Gate roster | | gates run on every change; every finding blocks |
-| Record verdict | | `gate-ledger record <repo-key> <change-id> <gate> <verdict> <findings> <head> <model>` |
+| Gate roster | | required gates (`dev-process gates` from `profile:` / `gates:`); profile blocking bar |
+| Record verdict | | `gate-ledger record <repo-key> <change-id> <gate> <verdict> <findings> <head> <model> [--repo-dir <dir>]` |
 | Check ledger | | `gate-ledger check <repo-key> <change-id> <head>` |
 | Show ledger | | `gate-ledger show <repo-key> <change-id>` |
 

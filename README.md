@@ -5,7 +5,7 @@
 **Multi-harness AI development workflow: TPM orchestration, tiered implementers, five review gates,
 and stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md**
 
-Status (December 2026): active development (v0.34.8); supports Claude Code, Antigravity, Pi, and
+Status (December 2026): active development (v0.35.0); supports Claude Code, Antigravity, Pi, and
 Codex.
 
 ## Contents
@@ -146,10 +146,11 @@ command across all repositories (not only during `/tpm`), leaving unrelated comm
 
 - `merge-gate.sh`: intercepts `gh pr merge`, `gh api` PR merge and GraphQL `mergePullRequest` calls,
   and `git merge`, `git pull`, or `git push` (plus redirected/compound forms); blocks merges to
-  `main`/`master` without a passing ledger (and green, skipped, or no reported checks on `gh`
-  merges) and unsafe pushes to `main`/`master`. Shell constructs the textual matcher cannot expand,
-  non-bare binary names, and non-merge/non-push ref updates are not gated; ledger and bypass files
-  are writable by the model, so this guards against mistakes rather than a hostile model.
+  `main`/`master` without a passing ledger (unless committed `main`/`master` declares
+  `profile: spike` with no gate override, and still requiring green, skipped, or no reported checks
+  on `gh` merges) and unsafe pushes to `main`/`master`. Shell constructs the textual matcher cannot
+  expand, non-bare binary names, and non-merge/non-push ref updates are not gated; ledger and bypass
+  files are writable by the model, so this guards against mistakes rather than a hostile model.
 - `attribution-guard.sh`: intercepts `git commit|merge|tag` and `gh` PR, issue, and API commands;
   rejects AI-attribution strings inline or in referenced message/body files.
 - `verdict-guard.sh`: verifies each review gate's `GATE`/`VERDICT`/`HEAD`/`FINDINGS` block (`PASS`
@@ -179,10 +180,22 @@ The optional `## Models` section inherits independently at section level.
 - Examples: [`docs/examples/DEV_PROCESS.github.md`](docs/examples/DEV_PROCESS.github.md),
   [`docs/examples/DEV_PROCESS.asana.md`](docs/examples/DEV_PROCESS.asana.md),
   [`docs/examples/models-routing-examples.md`](docs/examples/models-routing-examples.md)
-- CLI helper: `plugins/dev-team/bin/dev-process` (`path`, `show`, `get`, `models`, `models-path`,
-  `model <harness> <role>`).
+- CLI helper: `plugins/dev-team/bin/dev-process` (`path`, `show`, `get`, `profile`, `gates`,
+  `models`, `models-path`, `model <harness> <role>`).
 
-Narrow required gates (for example, on a private repo) via YAML frontmatter:
+Set an optional `profile:` in `DEV_PROCESS.md` frontmatter to match repository maturity (omitting it
+defaults to `shipped`; graduation is an explicit owner edit):
+
+| Profile   | Default gates                                                                    | Blocking bar                               | Coverage / test floor                 | Graduate when                                                        |
+| --------- | -------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------- | -------------------------------------------------------------------- |
+| `spike`   | None (`NONE`; ledger skipped on `main`/`master`, push and CI guards stay active) | None                                       | Live verification + format/typecheck  | Real users, persisted state, or deployed infrastructure → `mvp`      |
+| `mvp`     | `pr-reviewer`, `security-review`                                                 | Critical, Major, and security; Minor noted | 80% coverage on new code, no mutation | Public/OSS release, external API consumers, or stability → `shipped` |
+| `shipped` | All five gates                                                                   | Every finding blocks, nits included        | 95%+ coverage standard                | Default maturity stage                                               |
+
+Required gates resolve with precedence `GATE_LEDGER_GATES` > `gates:` > `profile:` (`merge-gate.sh`
+reads `profile:` and `gates:` only from committed `main` or `master`, never an unmerged PR branch;
+empty or unknown values fail closed with exit `2`). Override a profile's gate roster via YAML
+frontmatter:
 
 ```yaml
 ---
@@ -190,12 +203,13 @@ tracker: none
 host: github
 workspace: worktree
 merge_method: squash
+profile: mvp
 gates: pr-reviewer, code-health, security-review
 ---
 ```
 
 Override required gates at check time with `GATE_LEDGER_GATES` (see
-[`docs/reference/hooks-and-ledger.md`](docs/reference/hooks-and-ledger.md#gate_ledger_gates-and-gates-override)).
+[`docs/reference/hooks-and-ledger.md`](docs/reference/hooks-and-ledger.md#gate_ledger_gates-gates-and-profile-precedence)).
 Under `## Models`, map the eight canonical roles (`orchestrator`, `trivial`, `low`, `medium`,
 `high`, `standard-gates`, `top-gates`, `cold-reader`) per harness (`### claude-code`,
 `### antigravity`, `### pi`, `### codex`) to `Model`, optional `Effort`, and optional `Backend`; see

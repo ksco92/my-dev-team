@@ -15,10 +15,10 @@ redirected form with `-C`, `--git-dir`, or `--work-tree`) passes straight throug
 
 | Command form                                   | Check performed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gh pr merge <n\|url> ...`                     | Checks `gate-ledger` at the PR head (reading repo `gates:` only from `origin/main` or `origin/master` when `origin` matches the repo), then requires `gh pr checks` to report every check `pass` or `skipping` (a PR with no reported checks passes).                                                                                                                                                                                                                                             |
+| `gh pr merge <n\|url> ...`                     | Checks `gate-ledger` at the PR head (reading repo `profile:` and `gates:` only from committed `origin/main` or `origin/master` when `origin` matches the repo; `profile: spike` with no explicit override logs a stderr notice and skips the ledger check), then requires `gh pr checks` to report every check `pass` or `skipping` (a PR with no reported checks passes).                                                                                                                        |
 | `gh api ... repos/<o>/<r>/pulls/<n>/merge`     | Same ledger and `gh pr checks` verification, with repo and PR parsed from the path.                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `gh api graphql ... mergePullRequest`          | Always denied; merge through `gh pr merge`.                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `git merge <branch>` on `main` or `master`     | Checks `gate-ledger` for `<branch>` (`-` resolves `@{-1}`). Bare `git merge` passes only when `@{upstream}` is a remote `main` or `master`. A `git merge` without `-C` from a non-repo cwd is always denied.                                                                                                                                                                                                                                                                                      |
+| `git merge <branch>` on `main` or `master`     | Checks `gate-ledger` for `<branch>` reading `profile:` and `gates:` only from committed `HEAD:DEV_PROCESS.md` (`profile: spike` with no override logs a stderr notice and skips the ledger check; `-` resolves `@{-1}`). Bare `git merge` passes only when `@{upstream}` is a remote `main` or `master`. A `git merge` without `-C` from a non-repo cwd is always denied.                                                                                                                         |
 | `git -C <dir> merge <branch>`                  | Gated the same as running in `<dir>`. Denied if `<dir>` is not a git repository, `-C` repeats, or git options before `merge` cannot be parsed.                                                                                                                                                                                                                                                                                                                                                    |
 | `git pull` on `main` or `master`               | Allowed only with no positional args and a remote `main` or `master` upstream, or `git pull <remote> main\|master` (`refs/heads/main\|master` accepted; `<remote>` must be a configured remote; optional `--ff-only`, `--rebase`, `--no-rebase`, or `-s`/`--strategy`/`-X`/`--strategy-option` as separate words, not `--strategy=<val>`). `git -C <dir> pull` is always denied.                                                                                                                  |
 | Redirected or compound merge/pull              | Denied when combined with `cd`, `pushd`, `git worktree add`, `checkout`/`switch` to `main`/`master`/`-`/`@{-N}`, `rebase <branch> main\|master`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `env -C`, `env --chdir`, subshells, or `$(...)`.                                                                                                                                                                                                                                         |
@@ -102,7 +102,7 @@ verdicts per change with `fcntl.flock` locking and atomic temp-file replacement 
 ### Commands
 
 ```
-gate-ledger record <repo-key> <id> <gate> <PASS|FAIL|BLOCKED> <findings> <head-sha> <model>
+gate-ledger record <repo-key> <id> <gate> <PASS|FAIL|BLOCKED> <findings> <head-sha> <model> [--repo-dir <dir>]
 gate-ledger check  <repo-key> <id> <head-sha> [--repo-dir <dir>]
 gate-ledger show   <repo-key> <id>
 gate-ledger reset  <repo-key> <id>
@@ -117,9 +117,13 @@ gate-ledger stats  [<repo-key>]
 - `<model>` matches `<model>` or `<model>@<effort>`, where `<effort>` is one of `off`, `minimal`,
   `low`, `medium`, `high`, `xhigh`, `max`, or `ultra`.
 - Recording a verdict at a different `head-sha` than the ledger's stored `head` resets all other
-  gates in `<id>.json`.
-- `check` exits `0` when every required gate is `PASS` with `0` findings at `<head-sha>`, `1` when
-  missing, stale, or unclean, and `2` on invalid usage, missing `--repo-dir`, empty roster, or
+  gates in `<id>.json`. Optional `--repo-dir <dir>` resolves the repo's `profile` via
+  `dev-process profile` (defaulting to cwd lookup when omitted) and stores `profile` in both the
+  ledger JSON and `.history.jsonl` when available.
+- `check` exits `0` when every required gate is `PASS` with `0` findings at `<head-sha>` (or when
+  `dev-process gates` returns `NONE` for `profile: spike`, printing
+  `profile=spike: no review gates required` with no ledger required), `1` when missing, stale, or
+  unclean, and `2` on invalid usage, missing `--repo-dir`, invalid/empty `profile`, empty roster, or
   unknown gate name.
 
 ### Roots, slugging, and legacy fallback
@@ -132,24 +136,29 @@ default; non-absolute overrides ignored). Reads, `reset`, and `stats` fall back 
 Each change's current state lives at `<ledger-root>/<repo-slug>/<id>.json`, where `<repo-slug>` is
 `<repo-key>` with any leading `/` removed and every `/` or `:` replaced by `__`.
 
-### `GATE_LEDGER_GATES` and `gates:` override
+### `GATE_LEDGER_GATES`, `gates:`, and `profile:` precedence
 
-By default, `check` requires all five gates. Override the required subset in one of two ways:
+`gate-ledger check` delegates roster resolution to `dev-process gates`, applying precedence:
 
-1. Set the `GATE_LEDGER_GATES` environment variable (highest precedence; comma-separated or
-   `[a, b]`). Setting it empty or naming an unknown gate exits `2`.
-2. Set `gates:` in `DEV_PROCESS.md` frontmatter and pass `--repo-dir <dir>` to `gate-ledger check`
-   (`--repo-dir` overrides `dev-process`'s `$CLAUDE_PROJECT_DIR`, git-toplevel, and cwd fallback).
-   For `gh pr merge` and `gh api .../pulls/<n>/merge`, `merge-gate.sh` reads `gates:` only from
-   `origin/main` or `origin/master` when `origin` matches the target repository, never from an
-   unmerged working tree; for local `git merge` on `main` or `master`, `merge-gate.sh` passes
-   `--repo-dir` for the checked-out working tree.
+1. `GATE_LEDGER_GATES` environment variable (comma-separated or `[a, b]`). Empty or unknown gate
+   exits `2`.
+2. Explicit `gates:` key in `DEV_PROCESS.md` frontmatter (passed via `--repo-dir <dir>` to override
+   `$CLAUDE_PROJECT_DIR`, git-toplevel, and cwd fallback). An empty explicit `gates:` key or unknown
+   gate exits `2`.
+3. `profile:` in `DEV_PROCESS.md` frontmatter: `spike` resolves to `NONE` (zero gates), `mvp`
+   resolves to `pr-reviewer` and `security-review`, and `shipped` (or omitted `profile:`) resolves
+   to all five gates. An empty or unknown `profile:` exits `2`.
+
+For `gh pr merge` and `gh api .../pulls/<n>/merge`, `merge-gate.sh` reads `profile:` and `gates:`
+only from committed `origin/main` or `origin/master` when `origin` matches the target repository,
+never from an unmerged PR working tree; for local `git merge` on `main` or `master`, `merge-gate.sh`
+reads only committed `HEAD:DEV_PROCESS.md`.
 
 ### History and `stats`
 
 Every `record` appends one compact JSON line (`repo`, `id`, `head`, `gate`, `verdict`, `findings`,
-`model`, `at`) to `<ledger-root>/<repo-slug>/<id>.history.jsonl`. Neither a new `head-sha` nor
-`reset` deletes history lines.
+`model`, `at`, plus `profile` when resolved) to `<ledger-root>/<repo-slug>/<id>.history.jsonl`.
+Neither a new `head-sha` nor `reset` deletes history lines.
 
 `gate-ledger stats [<repo-key>]` scans `*.history.jsonl` under the active ledger root (plus the
 legacy fallback root; see

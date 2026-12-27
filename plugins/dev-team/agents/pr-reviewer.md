@@ -75,13 +75,15 @@ boundaries; races and lost updates; error paths that catch and continue; N+1;
 timezone/locale/encoding.
 
 **C. Security.** Validation at trust boundaries, authorization at the data layer, injection classes,
-secrets in code/URLs/logs, CSRF/CORS, sensitive data in logs. (The `security-review` gate goes
-deeper; you flag what you see.)
+secrets in code/URLs/logs, CSRF/CORS, sensitive data in logs, and any unrequested `DEV_PROCESS.md`
+`profile:` downgrade or gate-roster weakening in the PR diff (always a blocking finding). (The
+`security-review` gate goes deeper; you flag what you see.)
 
 **D. Tests.** Do they exercise the new code or are they vacuous? Failure paths and boundaries
 covered? Mocks where they should not be (the database in an integration test)? Coverage of changed
-lines vs the project bar? A regression test for every bug fix? For every control the PR adds, ask
-what happens if you revert it — a "root-cause fix makes the guard redundant" claim is where mutation
+lines vs the active profile's bar (`shipped` default: 95%+, `mvp`: 80%, `spike`: live verification
+plus format/typecheck)? A regression test for every bug fix? For every control the PR adds, ask what
+happens if you revert it — a "root-cause fix makes the guard redundant" claim is where mutation
 coverage dies, so revert the guard and verify the targeted test file fails. Fixtures must sit
 exactly on the boundary they pin; verify by mutation (flip `<=` to `<`, drop the tie-break, swap the
 array) that the targeted test file goes red, running the full suite once on the unmutated head. When
