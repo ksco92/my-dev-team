@@ -31,9 +31,9 @@ implementer → PR → profile review gates → fix-until-clean → merge. Proce
 
 **Lifecycle profiles.** Optional `profile:` in `DEV_PROCESS.md` (`spike`|`mvp`|`shipped`, default
 `shipped`) scales tickets, coverage, and gates (`GATE_LEDGER_GATES > gates: > profile:`;
-`dev-process-contract.md`): `spike` skips ledger gates on `main`/`master` (push and CI guards stay
-active); `mvp` runs `pr-reviewer` + `security-review` (80% coverage, Critical/Major/security block);
-`shipped` runs all five (95%+, nits block).
+`dev-process-contract.md`): `spike` skips ledger gates on `main`/`master` without override (push and
+CI guards stay active); `mvp` runs `pr-reviewer` + `security-review` (80% coverage,
+Critical/Major/security block); `shipped` runs all five (95%+, nits block).
 
 **Tiered delegation.** Difficulty sets spec depth and resolves `(Model, Effort, Backend)` from the
 active harness's `## Models` table (injected at SessionStart; see `dev-process-contract.md`). Stay
@@ -85,9 +85,8 @@ tracker-less.
   (`dev-process gates` resolved from `main`/`master`; `profile=spike` without override skips ledger
   checks with a stderr notice) PASS with zero findings at head (per-form checks in
   `context/dev-process-contract.md`). Each record names the gate model. It also refuses a `git push`
-  of any non-main ref onto `main`, and any force or delete push of `main`. Blocking follows the
-  active profile (`shipped`: nits block). A reviewer PASS is necessary, never sufficient. Owner-only
-  bypass: `<ledger-root>/.bypass` (`$GATE_LEDGER_ROOT`, else `$DEV_TEAM_HOME/gate-ledger`, else
+  of any non-main ref onto `main`, and any force or delete push of `main`. A reviewer PASS is
+  necessary, never sufficient. Owner-only bypass: `<ledger-root>/.bypass` (`$GATE_LEDGER_ROOT`, else
   `${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger`; non-absolute overrides ignored; legacy
   `~/.claude/gate-ledger/.bypass` when neither `$GATE_LEDGER_ROOT` nor `$DEV_TEAM_HOME` is
   absolute).

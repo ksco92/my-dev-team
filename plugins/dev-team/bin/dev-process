@@ -17,7 +17,6 @@ set -euo pipefail
 
 PLUGIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEFAULT="$PLUGIN_DIR/context/dev-process.default.md"
-KNOWN_GATES=(pr-reviewer code-health oss-reviewer security-review readme-writer)
 # shellcheck source=../hooks/_config-home.sh disable=SC1091
 source "$PLUGIN_DIR/hooks/_config-home.sh"
 
@@ -150,14 +149,6 @@ awk_model_query() {
   ' <"$file"
 }
 
-is_known_gate() {
-  local g
-  for g in "${KNOWN_GATES[@]}"; do
-    [[ "$g" == "$1" ]] && return 0
-  done
-  return 1
-}
-
 get_frontmatter_key() {
   awk -v key="$2" '
     { sub(/\r$/, "") }
@@ -186,10 +177,6 @@ parse_gate_list() {
   local raw="$1" label="$2" token trimmed seen=" "
   local -a tokens=() parsed=()
   raw="$(printf '%s' "$raw" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-  if [[ -z "$raw" ]]; then
-    echo "dev-process: $label is empty" >&2
-    return 2
-  fi
   raw="${raw#[}"; raw="${raw%]}"
   if [[ -n "$raw" ]]; then
     IFS=',' read -r -a tokens <<<"$raw"

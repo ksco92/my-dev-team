@@ -146,11 +146,13 @@ command across all repositories (not only during `/tpm`), leaving unrelated comm
 
 - `merge-gate.sh`: intercepts `gh pr merge`, `gh api` PR merge and GraphQL `mergePullRequest` calls,
   and `git merge`, `git pull`, or `git push` (plus redirected/compound forms); blocks merges to
-  `main`/`master` without a passing ledger (unless committed `main`/`master` declares
-  `profile: spike` with no gate override, and still requiring green, skipped, or no reported checks
-  on `gh` merges) and unsafe pushes to `main`/`master`. Shell constructs the textual matcher cannot
-  expand, non-bare binary names, and non-merge/non-push ref updates are not gated; ledger and bypass
-  files are writable by the model, so this guards against mistakes rather than a hostile model.
+  `main`/`master` without a passing ledger (unless the resolved process — extracted from committed
+  `main`/`master` when present, else user-tier `DEV_PROCESS.md`, else default `shipped` — declares
+  `profile: spike` with no gate override, while still requiring green, skipped, or no reported
+  checks on `gh` merges) and unsafe pushes to `main`/`master`. Shell constructs the textual matcher
+  cannot expand, non-bare binary names, and non-merge/non-push ref updates are not gated; ledger and
+  bypass files are writable by the model, so this guards against mistakes rather than a hostile
+  model.
 - `attribution-guard.sh`: intercepts `git commit|merge|tag` and `gh` PR, issue, and API commands;
   rejects AI-attribution strings inline or in referenced message/body files.
 - `verdict-guard.sh`: verifies each review gate's `GATE`/`VERDICT`/`HEAD`/`FINDINGS` block (`PASS`
@@ -193,9 +195,10 @@ defaults to `shipped`; graduation is an explicit owner edit):
 | `shipped` | All five gates                                                                   | Every finding blocks, nits included        | 95%+ coverage standard                | Default maturity stage                                               |
 
 Required gates resolve with precedence `GATE_LEDGER_GATES` > `gates:` > `profile:` (`merge-gate.sh`
-reads `profile:` and `gates:` only from committed `main` or `master`, never an unmerged PR branch;
-empty or unknown values fail closed with exit `2`). Override a profile's gate roster via YAML
-frontmatter:
+extracts repo `DEV_PROCESS.md` only from committed `main` or `master`, never an unmerged PR branch
+or working-tree edit; when committed `main`/`master` has none, `dev-process` falls back to user-tier
+`DEV_PROCESS.md` and then the plugin default `shipped`; empty or unknown values fail closed with
+exit `2`). Override a profile's gate roster via YAML frontmatter:
 
 ```yaml
 ---

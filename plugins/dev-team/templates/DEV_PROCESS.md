@@ -3,8 +3,10 @@ tracker:
 host:
 workspace:
 merge_method:
-# profile: shipped  # optional: spike | mvp | shipped (default: shipped)
-# gates:            # optional: overrides profile default gate roster
+# Optional lifecycle profile: spike, mvp, or shipped (defaults to shipped).
+# profile: shipped
+# Optional comma-separated gate subset overriding the profile default.
+# gates: pr-reviewer, security-review
 ---
 
 # Development process

@@ -76,7 +76,7 @@ while preserving fail-closed security invariants. Tracks GitHub issue #110.
 - [x] `plugins/dev-team/tests/pi-adapter.test.sh` confirms profile header passes through Pi session
       context cleanly.
 - [x] `lesson-lint`, `shellcheck`, `prettier --check`, `claude plugin validate`,
-      `preflight-scan     --scope=full`, and all test suites pass.
+      `preflight-scan --scope=full`, and all test suites pass.
 - [x] `policy.md` stays under the 9,500-char soft budget (10,000-char SessionStart limit).
 - [x] Plugin version bumped together in `plugins/dev-team/.claude-plugin/plugin.json`,
       `plugins/dev-team/.codex-plugin/plugin.json`, `package.json`, and `README.md` (minor bump on

@@ -58,11 +58,14 @@ The rule leaves alone this closed list, and each still blocks with no reproducer
 
 ## Profile-aware blocking bar
 
-The active `DEV_PROCESS.md` `profile:` (`spike`, `mvp`, `shipped`, default `shipped`) sets the
-blocking bar. Under `shipped`, every finding at any severity blocks, nits included. Under `mvp`,
-Critical, Major, and all security findings block; Minor nits are noted without blocking. Any
-unrequested `DEV_PROCESS.md` `profile:` downgrade (for example `shipped` to `mvp` or `spike`) or
-gate-roster weakening in a PR diff is always a blocking finding regardless of profile.
+The active `DEV_PROCESS.md` `profile:` (`spike`, `mvp`, `shipped`, default `shipped`) sets what
+`FINDINGS` counts as blocking. Under `spike`, no review gates block unless `gates:` overrides. Under
+`shipped`, every finding at any severity blocks, nits included (`PASS` requires `FINDINGS: 0`).
+Under `mvp`, Critical, Major, and all security findings block; place Minor nits in a separate
+non-blocking notes section excluded from `FINDINGS` (like `UNREPRODUCED`) so `VERDICT: PASS` with
+`FINDINGS: 0` passes `verdict-guard.sh` and `gate-ledger check`. Unrequested `DEV_PROCESS.md`
+`profile:` downgrades and gate-roster weakenings always block regardless of profile (see the closed
+list above).
 
 ## What a probe never does
 

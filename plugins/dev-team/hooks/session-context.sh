@@ -37,7 +37,7 @@ case "${1:-}" in
         if [[ "$gates_raw" == "NONE" ]]; then
           gates_disp="none"
         else
-          gates_disp="$(printf '%s\n' "$gates_raw" | paste -sd ',' - | sed 's/,/, /g')"
+          gates_disp="${gates_raw//$'\n'/, }"
         fi
         profile_line="Profile: $prof | Gates: $gates_disp"
       else

@@ -9,8 +9,9 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home"
 mkdir -p "$HOME"
-unset GATE_LEDGER_GATES DEV_TEAM_HOME XDG_CONFIG_HOME
+unset GATE_LEDGER_GATES DEV_TEAM_HOME XDG_CONFIG_HOME CLAUDE_PROJECT_DIR
 export GATE_LEDGER_ROOT="$TMP/root"
+cd "$TMP" || exit 1
 
 pass=0
 fail=0

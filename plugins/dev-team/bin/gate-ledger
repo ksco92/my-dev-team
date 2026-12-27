@@ -35,7 +35,6 @@
 set -euo pipefail
 
 BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-KNOWN_GATES=(pr-reviewer code-health oss-reviewer security-review readme-writer)
 
 usage() { sed -n '/^# Usage:/,/^[^#]/{/^#/p;}' "$0"; exit 2; }
 [[ $# -ge 1 ]] || usage
@@ -48,20 +47,28 @@ source "$BIN_DIR/../hooks/_config-home.sh"
   IFS= read -r LEGACY_LEDGER_ROOT
 } < <(dev_team_ledger_roots)
 
-is_known_gate() {
-  local g
-  for g in "${KNOWN_GATES[@]}"; do
-    [[ "$g" == "$1" ]] && return 0
+REPO_DIR=""
+POS_ARGS=()
+parse_repo_dir_args() {
+  local want="$1"; shift
+  REPO_DIR=""
+  POS_ARGS=()
+  while (( $# )); do
+    case "$1" in
+      --repo-dir) [[ $# -ge 2 ]] || usage; REPO_DIR="$2"; shift 2 ;;
+      -*) usage ;;
+      *) POS_ARGS+=("$1"); shift ;;
+    esac
   done
-  return 1
+  [[ ${#POS_ARGS[@]} -eq "$want" ]] || usage
+  if [[ -n "$REPO_DIR" && ! -d "$REPO_DIR" ]]; then
+    echo "gate-ledger: --repo-dir does not exist: $REPO_DIR" >&2
+    exit 2
+  fi
 }
 
 resolve_required_gates() {
   local repo_dir="${1:-}" out rc=0
-  if [[ -n "$repo_dir" && ! -d "$repo_dir" ]]; then
-    echo "gate-ledger: --repo-dir does not exist: $repo_dir" >&2
-    return 2
-  fi
   if [[ ! -x "$BIN_DIR/dev-process" ]]; then
     echo "gate-ledger: dev-process helper not found at $BIN_DIR/dev-process" >&2
     return 2
@@ -189,29 +196,16 @@ PY
 }
 
 cmd_record() {
-  local repo_dir=""
-  local -a pos=()
-  while (( $# )); do
-    case "$1" in
-      --repo-dir) [[ $# -ge 2 ]] || usage; repo_dir="$2"; shift 2 ;;
-      -*) usage ;;
-      *) pos+=("$1"); shift ;;
-    esac
-  done
-  [[ ${#pos[@]} -eq 7 ]] || usage
-  local repo="${pos[0]}" id="${pos[1]}" gate="${pos[2]}" verdict="${pos[3]}" findings="${pos[4]}" head="${pos[5]}" model="${pos[6]}"
+  parse_repo_dir_args 7 "$@"
+  local repo="${POS_ARGS[0]}" id="${POS_ARGS[1]}" gate="${POS_ARGS[2]}" verdict="${POS_ARGS[3]}" findings="${POS_ARGS[4]}" head="${POS_ARGS[5]}" model="${POS_ARGS[6]}"
   [[ "$model" =~ ^[A-Za-z0-9._:-]+(/[A-Za-z0-9._:-]+)*(@(off|minimal|low|medium|high|xhigh|max|ultra))?$ ]] || { echo "gate-ledger: model must be <model> or <model>@<effort>" >&2; exit 2; }
   is_known_gate "$gate" || { echo "gate-ledger: unknown gate '$gate'" >&2; exit 2; }
   case "$verdict" in PASS|FAIL|BLOCKED) ;; *) echo "gate-ledger: verdict must be PASS|FAIL|BLOCKED" >&2; exit 2 ;; esac
   [[ "$findings" =~ ^[0-9]+$ ]] || { echo "gate-ledger: findings must be an integer" >&2; exit 2; }
   local profile=""
-  if [[ -n "$repo_dir" ]]; then
-    if [[ ! -d "$repo_dir" ]]; then
-      echo "gate-ledger: --repo-dir does not exist: $repo_dir" >&2
-      exit 2
-    fi
+  if [[ -n "$REPO_DIR" ]]; then
     if [[ -x "$BIN_DIR/dev-process" ]]; then
-      profile="$("$BIN_DIR/dev-process" profile --repo "$repo_dir")" || exit 2
+      profile="$("$BIN_DIR/dev-process" profile --repo "$REPO_DIR")" || exit 2
     fi
   elif [[ -x "$BIN_DIR/dev-process" ]]; then
     profile="$("$BIN_DIR/dev-process" profile 2>/dev/null || true)"
@@ -222,21 +216,12 @@ cmd_record() {
 }
 
 cmd_check() {
-  local repo_dir=""
-  local -a pos=()
-  while (( $# )); do
-    case "$1" in
-      --repo-dir) [[ $# -ge 2 ]] || usage; repo_dir="$2"; shift 2 ;;
-      -*) usage ;;
-      *) pos+=("$1"); shift ;;
-    esac
-  done
-  [[ ${#pos[@]} -eq 3 ]] || usage
-  local repo="${pos[0]}" id="${pos[1]}" head="${pos[2]}"
+  parse_repo_dir_args 3 "$@"
+  local repo="${POS_ARGS[0]}" id="${POS_ARGS[1]}" head="${POS_ARGS[2]}"
   local gates_out
-  gates_out="$(resolve_required_gates "$repo_dir")" || return $?
+  gates_out="$(resolve_required_gates "$REPO_DIR")" || return $?
   if [[ "$gates_out" == "NONE" ]]; then
-    echo "profile=spike: no review gates required"
+    echo "$SPIKE_NO_GATES_MSG"
     return 0
   fi
   local -a required_gates=()

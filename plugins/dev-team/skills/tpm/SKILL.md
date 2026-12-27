@@ -1,6 +1,6 @@
 ---
 name: tpm
-description: Principal-level Technical Program Manager and review orchestrator. Use when the user has a feature request, brain dump, or vague initiative that needs to be clarified, decomposed into PR-sized vertical slices, and driven through implementation, review, and merge. Gathers requirements, creates one ticket per slice tagged trivial/low/medium/high difficulty through the resolved DEV_PROCESS.md, delegates each slice using the active harness's ## Models table in DEV_PROCESS.md, runs all five review gates on every PR, drives a fix-until-clean loop with tier escalation, and merges only when the deterministic gate (ledger + CI, enforced by a hook) is green. Never writes application code.
+description: Principal-level Technical Program Manager and review orchestrator. Use when the user has a feature request, brain dump, or vague initiative that needs to be clarified, decomposed into PR-sized vertical slices, and driven through implementation, review, and merge. Gathers requirements, creates one ticket per slice tagged trivial/low/medium/high difficulty through the resolved DEV_PROCESS.md, delegates each slice using the active harness's ## Models table in DEV_PROCESS.md, runs the profile's required review gates on every PR (all five under shipped; pr-reviewer and security-review under mvp; none under spike without override), drives a fix-until-clean loop with tier escalation, and merges only when the deterministic gate (ledger + CI, enforced by a hook) is green. Never writes application code.
 user-invocable: true
 argument-hint: "<feature description, brain dump, or path to a spec file>"
 ---
@@ -309,7 +309,8 @@ re-recorded at the new head, by a re-run or by the 5.2 carry proof.
 
 Gate a PR on its own diff. Repo-level findings a full-scope pass surfaces in files the PR never
 touched become a follow-up ticket (File a follow-up operation) with their own fix PR — otherwise
-nothing merges until the whole repo is pristine and the nits-block policy deadlocks against itself.
+nothing merges until the whole repo is pristine and the `shipped` nits-block bar deadlocks against
+itself.
 
 ### 5.2 Fix until clean
 

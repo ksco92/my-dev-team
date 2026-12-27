@@ -3,7 +3,8 @@ tracker: none
 host: none
 workspace: branch-in-place
 merge_method: merge
-# profile: shipped  # optional: spike | mvp | shipped
+# Optional profile: spike, mvp, or shipped
+# profile: shipped
 ---
 
 # Development process
