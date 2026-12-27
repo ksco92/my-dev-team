@@ -124,10 +124,11 @@ Change request body template:
 ## Gates and ledger
 
 All five gates run on every change: `pr-reviewer`, `code-health`, `oss-reviewer`, `security-review`,
-`readme-writer`; any finding blocks, nits included. Record with
+`readme-writer`; every blocking finding blocks (`NITS` and `UNREPRODUCED` do not). Record with
 `${CLAUDE_PLUGIN_ROOT}/bin/gate-ledger record ksco92/my-dev-team <pr> <gate> <PASS|FAIL|BLOCKED> <findings> <head-sha> <model>`,
-check with `gate-ledger check ksco92/my-dev-team <pr> <head-sha>`, show with
-`gate-ledger show ksco92/my-dev-team <pr>`; a new head resets others.
+carry with `gate-ledger carry ksco92/my-dev-team <pr> <old-head> <new-head> --repo-dir <dir>`, check
+with `gate-ledger check ksco92/my-dev-team <pr> <head-sha>`, show with
+`gate-ledger show ksco92/my-dev-team <pr>`; a direct record at a new head resets others.
 
 ## Commits
 

@@ -289,7 +289,7 @@ a Part D fix (Operating Boundaries); state the expected delta.
 ```markdown
 # Code-Health Review — <repo or PR>
 
-**Verdict**: PASS | FAIL  (FAIL = any finding; nits block by owner policy)
+**Verdict**: PASS | FAIL  (FAIL = any blocking finding; subjective polish goes under `NITS` per `reviewer-baseline.md`)
 
 ## Summary
 - HIGH: N · MEDIUM: N · INFO: N
@@ -301,6 +301,9 @@ a Part D fix (Operating Boundaries); state the expected delta.
 
 ## UNREPRODUCED (not counted in FINDINGS)
 - `<file>:<line>` — <the added code it asks for> — <the path you could not show>
+
+## NITS (optional, non-blocking, not counted in FINDINGS)
+- `<file>:<line>` — <subjective polish; never downgrade bloat, over-engineering, comment-budget, or quoted-rule violations>
 
 ## Provenance table (Part C, guards touched)
 | guard | origin | class | verdict |

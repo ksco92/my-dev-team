@@ -9,9 +9,9 @@ Read before the first gate of a run.
   tracked `.githooks/pre-push` where pushes must be gated.
 - Before merging, poll the CI status operation until every required check is terminal and confirm
   every gate for that PR has returned; a verdict on a pre-rebase head is void once a re-review runs
-  on the new head. The ledger keeps one head per PR and a record at any other head, an older one
-  included, starts it afresh: record a late verdict at the current head only, with the diff proof,
-  and finish with `gate-ledger show` counting five PASS.
+  on the new head. The ledger keeps one head per PR and a direct `record` at any other head starts
+  it afresh: run `gate-ledger carry` first to keep eligible verdicts, re-run only invalidated gates,
+  and finish with `gate-ledger show` counting every required PASS.
 - Brief every gate to wait once for a running required check with the CI status operation's wait and
   report its result, with the hand-back of `briefing.md` for a run that outlasts its foreground cap;
   a gate that returns BLOCKED for a run in progress costs a round.
@@ -54,9 +54,10 @@ Read before the first gate of a run.
   runs the same command sequence the local gate would.
 - Brief the implementer to rebase onto main before opening the PR and before the first gate round,
   so the gates run once at the final head.
-- A rebase under branch protection (before the merge and after every sibling merge) carries verdicts
-  only by per-path object-hash equality (`git rev-parse <head>:<path>` for every PR file) onto a
-  main that added no file or CI leg the PR must pass, never by re-review or a two-dot diff.
+- A rebase under branch protection (before the merge and after every sibling merge) carries clean
+  verdicts only through `gate-ledger carry` (verifying `REBASE_IDENTICAL` per-path object hashes
+  onto a base with no workflow, CI, or `DEV_PROCESS.md` changes), never by manual prose proof or a
+  two-dot diff.
 - When PRs must merge in sequence and each needs a long external run, stage the next PR as a local
   commit on the predecessor's head, gate it with that head as the diff base, and after the
   predecessor's squash move it with `git rebase --onto <main> <predecessor head>`; record the

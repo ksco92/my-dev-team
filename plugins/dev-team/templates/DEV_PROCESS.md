@@ -7,6 +7,8 @@ merge_method:
 # profile: shipped
 # Optional comma-separated gate subset overriding the profile default.
 # gates: pr-reviewer, security-review
+# Optional comma-separated globs narrowing gate-ledger carry PURE_DOCS within default non-control-plane docs.
+# doc_paths: docs/**/*.md
 ---
 
 # Development process
@@ -97,8 +99,9 @@ Change body template:
 <!-- prettier-ignore -->
 | Operation | Command / rule | Hint |
 | --- | --- | --- |
-| Gate roster | | required gates (`dev-process gates` from `profile:` / `gates:`); profile blocking bar |
+| Gate roster | | required gates (`dev-process gates` from `profile:` / `gates:`); profile blocking bar (`NITS` and `UNREPRODUCED` do not block) |
 | Record verdict | | `gate-ledger record <repo-key> <change-id> <gate> <verdict> <findings> <head> <model> [--repo-dir <dir>]` |
+| Carry ledger | | `gate-ledger carry <repo-key> <change-id> <old-head> <new-head> --repo-dir <dir> [--base <ref>]` |
 | Check ledger | | `gate-ledger check <repo-key> <change-id> <head>` |
 | Show ledger | | `gate-ledger show <repo-key> <change-id>` |
 

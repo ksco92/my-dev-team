@@ -6,17 +6,19 @@
 # every required gate PASS with zero findings at the PR's CURRENT head. The ledger is the
 # mechanism that makes the merge gate deterministic instead of a model's recollection.
 #
-# A record at a different head than the ledger's current head resets the other gates: every gate
-# is re-recorded at the new head, by a re-run or by the carry proof the tpm skill names, so
-# verdicts from an older head never count on their own. Every record is also appended to a history
-# file, so the rounds a change took stay countable.
+# A direct record at a different head than the ledger's current head resets the other gates.
+# `carry` advances clean PASS/0 verdicts from <old-head> to <new-head> fail-closed by evaluating
+# each gate's cumulative delta since its `reviewed_head`, dropping invalidated gates so they re-run.
+# Every record and carry is also appended to a history file, so fresh and carried rounds stay countable.
 #
 # Required gates resolve via `dev-process gates` with precedence: `GATE_LEDGER_GATES` > `gates:` in
 # DEV_PROCESS.md frontmatter > `profile:` (`spike` = NONE, `mvp` = pr-reviewer + security-review,
-# `shipped` = all five, default).
+# `shipped` = all five, default). Optional `doc_paths:` frontmatter only narrows `carry`'s
+# PURE_DOCS allowlist within default non-control-plane docs.
 #
 # Usage:
 #   gate-ledger record <repo-key> <id> <gate> <verdict> <findings> <head-sha> <model> [--repo-dir <dir>]
+#   gate-ledger carry  <repo-key> <id> <old-head> <new-head> --repo-dir <dir> [--base <ref>]
 #   gate-ledger check  <repo-key> <id> <head-sha> [--repo-dir <dir>]  # exit 0 = mergeable, 1 = not
 #   gate-ledger show   <repo-key> <id>
 #   gate-ledger reset  <repo-key> <id>
@@ -29,7 +31,7 @@
 #   <verdict> PASS | FAIL | BLOCKED
 #   <model>  resolved model from `## Models` for the active harness as <model> or <model>@<effort>
 #            when effort is set; recorded so the reviewer-tier rule is auditable after the fact
-#   history  <ledger-root>/<repo-slug>/<id>.history.jsonl, one JSON line per record
+#   history  <ledger-root>/<repo-slug>/<id>.history.jsonl, one JSON line per record or carried gate
 #   root     $GATE_LEDGER_ROOT, else $DEV_TEAM_HOME/gate-ledger, else
 #            ${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger (non-absolute overrides ignored; legacy fallback for reads and reset: ~/.claude/gate-ledger)
 set -euo pipefail
@@ -102,7 +104,246 @@ read_ledger_path() {
 
 run_locked_ledger_op() {
   python3 - "$@" <<'PY'
-import datetime, fcntl, json, os, sys, tempfile
+import datetime, fcntl, json, os, re, subprocess, sys, tempfile
+from collections.abc import Callable, Sequence
+from typing import NamedTuple
+
+
+class _DiffEntry(NamedTuple):
+    path: str
+    old_mode: str
+    new_mode: str
+    old_sha: str
+    new_sha: str
+    status: str
+
+
+class _RebaseCheck(NamedTuple):
+    is_identical: bool
+    same_base: bool
+
+
+class _CarryContext(NamedTuple):
+    gates: dict[str, object]
+    profile: str
+    old_sha: str
+    new_sha: str
+    base_sha: str
+
+
+GATE_CARRIABLE_CLASSES: dict[str, frozenset[str]] = {
+    "pr-reviewer": frozenset({"PURE_DOCS"}),
+    "code-health": frozenset({"PURE_DOCS"}),
+    "oss-reviewer": frozenset(),
+    "security-review": frozenset({"PURE_DOCS", "TESTS_ONLY"}),
+    "readme-writer": frozenset({"TESTS_ONLY"}),
+}
+REGULAR_MODES = frozenset({"000000", "100644", "100755"})
+LICENSE_DOC_RE = re.compile(r"^LICENSE(?:\.(?:md|txt)|-[A-Za-z0-9_-]+)?\Z")
+CONTROL_PLANE_PATTERNS = (
+    "**/DEV_PROCESS.md", "**/CLAUDE.md", "**/AGENTS.md", "**/SKILL.md",
+    "**/skills/**", "**/agents/**", "**/context/**", "**/hooks/**",
+    "**/.github/**", "**/.dev-team/**", "**/.claude/**",
+)
+PURE_DOCS_PATTERNS = ("README.md", "CHANGELOG.md", "CONTRIBUTING.md", "docs/**/*.md")
+TESTS_ONLY_PATTERNS = ("**/tests/**/*", "**/test/**/*", "**/*_test.*", "**/*.test.*", "**/*.spec.*", "**/test_*.*")
+NON_TEST_EXCLUDED_PATTERNS = (
+    "**/*.md", "**/*.rst", "**/README*", "**/CHANGELOG*", "**/CONTRIBUTING*", "**/LICENSE*",
+    "**/package.json", "**/package-lock.json", "**/pnpm-lock.yaml", "**/yarn.lock",
+    "**/pyproject.toml", "**/Cargo.toml", "**/Cargo.lock", "**/uv.lock", "**/poetry.lock",
+    "**/go.mod", "**/go.sum", "**/Gemfile*", "**/requirements*.txt", "**/composer.json",
+    "**/composer.lock", "**/tsconfig*.json", "**/plugin.json", "**/marketplace.json",
+    "**/hooks.json", "**/*.yml", "**/*.yaml", "**/*.toml", "**/*.ini", "**/*.cfg",
+    "**/.githooks/**", "**/.gitlab-ci*", "**/Jenkinsfile", "**/.circleci/**",
+    "**/azure-pipelines*", "**/Makefile", "**/Dockerfile*",
+)
+BASE_DELTA_INVALIDATING_PATTERNS = (
+    "**/.github/**", "**/DEV_PROCESS.md", ".gitlab-ci.yml", ".gitlab-ci.yaml",
+    "**/Jenkinsfile", ".circleci/**", "azure-pipelines.yml", "azure-pipelines.yaml",
+    ".travis.yml", "bitbucket-pipelines.yml", ".buildkite/**", "buildkite.yml",
+    ".woodpecker/**", ".woodpecker.yml", ".drone.yml",
+)
+
+
+def _wildcard_match(
+    seq: Sequence[str],
+    pat: Sequence[str],
+    star: str,
+    eq: Callable[[str, str], bool],
+) -> bool:
+    si = pi = 0
+    star_pi = -1
+    star_si = 0
+    sn, pn = len(seq), len(pat)
+    while si < sn:
+        if pi < pn and pat[pi] == star:
+            star_pi, star_si = pi, si
+            pi += 1
+        elif pi < pn and eq(seq[si], pat[pi]):
+            si += 1
+            pi += 1
+        elif star_pi != -1:
+            pi = star_pi + 1
+            star_si += 1
+            si = star_si
+        else:
+            return False
+    while pi < pn and pat[pi] == star:
+        pi += 1
+    return pi == pn
+
+
+def _glob_match(path: str, pattern: str, *, case_sensitive: bool = True) -> bool:
+    pat = pattern.removeprefix("./")
+    if not pat:
+        return False
+    p_segs = (path if case_sensitive else path.lower()).split("/")
+    pat_segs = (pat if case_sensitive else pat.lower()).split("/")
+    return _wildcard_match(
+        p_segs,
+        pat_segs,
+        "**",
+        lambda s, p: _wildcard_match(s, p, "*", lambda a, b: b == "?" or a == b),
+    )
+
+
+def _matches_any(path: str, patterns: tuple[str, ...], *, case_sensitive: bool = True) -> bool:
+    return any(_glob_match(path, pat, case_sensitive=case_sensitive) for pat in patterns)
+
+
+def _git(repo_dir: str, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", repo_dir, *args],
+        capture_output=True, text=True, check=False, timeout=30,
+    )
+
+
+def _resolve_commit(repo_dir: str, ref: str) -> str | None:
+    if not ref or ref.startswith("-"):
+        return None
+    proc = _git(repo_dir, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    sha = proc.stdout.strip()
+    return sha if proc.returncode == 0 and sha else None
+
+
+def _git_diff_tree(repo_dir: str, old_ref: str, new_ref: str) -> list[_DiffEntry] | None:
+    proc = _git(repo_dir, "diff-tree", "-r", "--no-renames", "-z", old_ref, new_ref)
+    if proc.returncode != 0:
+        return None
+    if not proc.stdout:
+        return []
+    tokens = proc.stdout.split("\0")
+    if tokens[-1] == "":
+        tokens.pop()
+    if len(tokens) % 2 != 0:
+        return None
+    entries: list[_DiffEntry] = []
+    for i in range(0, len(tokens), 2):
+        meta, path = tokens[i], tokens[i + 1]
+        if not meta.startswith(":") or not path:
+            return None
+        fields = meta[1:].split(" ")
+        if len(fields) < 5:
+            return None
+        entries.append(_DiffEntry(path, fields[0], fields[1], fields[2], fields[3], fields[4]))
+    return entries
+
+
+def _classify_change(entry: _DiffEntry, doc_patterns: tuple[str, ...] | None) -> str:
+    if entry.old_mode not in REGULAR_MODES or entry.new_mode not in REGULAR_MODES:
+        return "CODE_OR_CONFIG"
+    if _matches_any(entry.path, CONTROL_PLANE_PATTERNS, case_sensitive=False):
+        return "CODE_OR_CONFIG"
+    if _matches_any(entry.path, PURE_DOCS_PATTERNS, case_sensitive=True) or LICENSE_DOC_RE.match(entry.path) is not None:
+        if entry.old_mode == "100755" or entry.new_mode == "100755":
+            return "CODE_OR_CONFIG"
+        if doc_patterns is None or _matches_any(entry.path, doc_patterns, case_sensitive=True):
+            return "PURE_DOCS"
+        return "CODE_OR_CONFIG"
+    if _matches_any(entry.path, TESTS_ONLY_PATTERNS, case_sensitive=True) and not _matches_any(
+        entry.path, NON_TEST_EXCLUDED_PATTERNS, case_sensitive=False,
+    ):
+        return "TESTS_ONLY"
+    return "CODE_OR_CONFIG"
+
+
+def _is_rebase_identical(repo_dir: str, base_sha: str, reviewed_sha: str, new_sha: str) -> _RebaseCheck:
+    if reviewed_sha == new_sha:
+        return _RebaseCheck(True, True)
+    old_mb = _git(repo_dir, "merge-base", base_sha, reviewed_sha)
+    new_mb = _git(repo_dir, "merge-base", base_sha, new_sha)
+    if old_mb.returncode != 0 or new_mb.returncode != 0:
+        return _RebaseCheck(False, False)
+    old_base, new_base = old_mb.stdout.strip(), new_mb.stdout.strip()
+    same_base = old_base == new_base
+    old_entries = _git_diff_tree(repo_dir, old_base, reviewed_sha)
+    new_entries = _git_diff_tree(repo_dir, new_base, new_sha)
+    if old_entries is None or new_entries is None:
+        return _RebaseCheck(False, same_base)
+    if not same_base:
+        base_entries = _git_diff_tree(repo_dir, old_base, new_base)
+        if base_entries is None:
+            return _RebaseCheck(False, False)
+        base_paths = {e.path for e in base_entries}
+        old_paths = {e.path for e in old_entries}
+        if not base_paths.isdisjoint(old_paths) or any(
+            _matches_any(p, BASE_DELTA_INVALIDATING_PATTERNS, case_sensitive=False) for p in base_paths
+        ):
+            return _RebaseCheck(False, False)
+    return _RebaseCheck(old_entries == new_entries, same_base)
+
+
+def _evaluate_gate_carry(
+    repo_dir: str,
+    base_sha: str,
+    reviewed_sha: str,
+    new_sha: str,
+    gate: str,
+    doc_patterns: tuple[str, ...] | None,
+) -> str | None:
+    check = _is_rebase_identical(repo_dir, base_sha, reviewed_sha, new_sha)
+    if check.is_identical:
+        return "rebase-identical"
+    if not check.same_base:
+        return None
+    delta = _git_diff_tree(repo_dir, reviewed_sha, new_sha)
+    if not delta:
+        return None
+    classes = {_classify_change(entry, doc_patterns) for entry in delta}
+    if not classes.issubset(GATE_CARRIABLE_CLASSES[gate]):
+        return None
+    if classes == {"PURE_DOCS"}:
+        return "pure-docs"
+    if classes == {"TESTS_ONLY"}:
+        return "tests-only"
+    return "pure-docs+tests-only"
+
+
+def _write_json_atomic(path: str, parent: str, data: dict[str, object]) -> None:
+    tmp_fd, tmp_path = tempfile.mkstemp(prefix=f"{os.path.basename(path)}.tmp.", dir=parent)
+    try:
+        with os.fdopen(tmp_fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2)
+            fh.write("\n")
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def _append_history(path: str, entries: list[dict[str, object]]) -> None:
+    if not entries:
+        return
+    hist_path = f"{path[:-5]}.history.jsonl" if path.endswith(".json") else f"{path}.history.jsonl"
+    try:
+        with open(hist_path, "a", encoding="utf-8") as fh:
+            for item in entries:
+                fh.write(json.dumps(item, separators=(",", ":")) + "\n")
+    except OSError:
+        sys.exit(1)
 
 
 def _clean_legacy_lock(lockdir: str) -> None:
@@ -134,6 +375,109 @@ def _clean_legacy_lock(lockdir: str) -> None:
         pass
 
 
+def _load_carry_context(
+    path: str,
+    legacy_path: str,
+    repo: str,
+    change_id: str,
+    old_head: str,
+    new_head: str,
+    repo_dir: str,
+    base_ref: str,
+) -> _CarryContext:
+    if _git(repo_dir, "rev-parse", "--git-dir").returncode != 0:
+        print(f"gate-ledger: --repo-dir is not a git repository: {repo_dir}", file=sys.stderr)
+        sys.exit(2)
+    src_path = path if os.path.isfile(path) else (legacy_path if legacy_path and os.path.isfile(legacy_path) else "")
+    if not src_path:
+        print(f"gate-ledger: no ledger for {repo}#{change_id} (expected {path})", file=sys.stderr)
+        sys.exit(1)
+    try:
+        with open(src_path, encoding="utf-8") as fh:
+            existing = json.load(fh)
+    except OSError as exc:
+        print(f"gate-ledger: cannot read ledger {src_path}: {exc}", file=sys.stderr)
+        sys.exit(1)
+    except json.JSONDecodeError as exc:
+        print(f"gate-ledger: cannot parse ledger {src_path}: {exc}", file=sys.stderr)
+        sys.exit(1)
+    if not isinstance(existing, dict) or not isinstance(existing.get("gates"), dict) or not isinstance(existing.get("head"), str):
+        print(f"gate-ledger: malformed ledger at {src_path}", file=sys.stderr)
+        sys.exit(1)
+    old_sha = _resolve_commit(repo_dir, old_head)
+    new_sha = _resolve_commit(repo_dir, new_head)
+    if not old_sha or not new_sha:
+        print("gate-ledger: old-head and new-head must be valid commits in --repo-dir", file=sys.stderr)
+        sys.exit(1)
+    if old_sha == new_sha:
+        print(f"gate-ledger: old-head and new-head resolve to the same commit {old_sha[:12]}", file=sys.stderr)
+        sys.exit(1)
+    existing_head = existing["head"]
+    existing_sha = _resolve_commit(repo_dir, existing_head)
+    if existing_head != old_head and existing_sha != old_sha:
+        print(f"gate-ledger: ledger head {existing_head[:12]} != old-head {old_head[:12]}", file=sys.stderr)
+        sys.exit(1)
+    base_candidates = (base_ref,) if base_ref else ("origin/main", "origin/master", "main", "master")
+    base_sha = next((sha for ref in base_candidates if (sha := _resolve_commit(repo_dir, ref))), None)
+    if not base_sha:
+        print("gate-ledger: cannot resolve base ref in --repo-dir", file=sys.stderr)
+        sys.exit(1)
+    existing_profile = existing.get("profile") if isinstance(existing.get("profile"), str) else ""
+    return _CarryContext(existing["gates"], existing_profile, old_sha, new_sha, base_sha)
+
+
+def _op_carry(path: str, parent: str, args: list[str]) -> None:
+    legacy_path, repo, change_id, old_head, new_head, repo_dir, base_ref, doc_set, doc_raw, req_csv = args
+    ctx = _load_carry_context(path, legacy_path, repo, change_id, old_head, new_head, repo_dir, base_ref)
+    doc_patterns: tuple[str, ...] | None = None
+    if doc_set == "1":
+        stripped = doc_raw.strip().removeprefix("[").removesuffix("]")
+        doc_patterns = tuple(tok.strip(" \t\"'") for tok in stripped.split(",") if tok.strip(" \t\"'"))
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    carried_gates: dict[str, dict[str, object]] = {}
+    carried_hist: list[dict[str, object]] = []
+    for gate in GATE_CARRIABLE_CLASSES:
+        entry = ctx.gates.get(gate)
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("verdict") != "PASS" or type(entry.get("findings")) is not int or entry["findings"] != 0:
+            continue
+        model = entry.get("model")
+        if not isinstance(model, str) or not model:
+            continue
+        reviewed_raw = entry.get("reviewed_head") or ctx.old_sha
+        reviewed_sha = _resolve_commit(repo_dir, reviewed_raw) if isinstance(reviewed_raw, str) else None
+        if not reviewed_sha:
+            continue
+        reason = _evaluate_gate_carry(repo_dir, ctx.base_sha, reviewed_sha, ctx.new_sha, gate, doc_patterns)
+        if not reason:
+            continue
+        carried_gates[gate] = {
+            "verdict": "PASS", "findings": 0, "model": model, "at": now,
+            "reviewed_head": reviewed_sha, "carried_from": ctx.old_sha, "carry_reason": reason,
+        }
+        hist_item: dict[str, object] = {
+            "repo": repo, "id": change_id, "head": ctx.new_sha, "gate": gate,
+            "verdict": "PASS", "findings": 0, "model": model, "at": now,
+            "reviewed_head": reviewed_sha, "carried": True, "carried_from": ctx.old_sha, "carry_reason": reason,
+        }
+        if ctx.profile:
+            hist_item["profile"] = ctx.profile
+        carried_hist.append(hist_item)
+    new_data: dict[str, object] = {"repo": repo, "id": change_id, "head": ctx.new_sha, "gates": carried_gates}
+    if ctx.profile:
+        new_data["profile"] = ctx.profile
+    _write_json_atomic(path, parent, new_data)
+    _append_history(path, carried_hist)
+    required = {g for g in req_csv.split(",") if g}
+    carried_list = [f"{g} ({carried_gates[g]['carry_reason']})" for g in GATE_CARRIABLE_CLASSES if g in carried_gates]
+    invalidated_set = required | set(ctx.gates.keys())
+    invalidated_list = [g for g in GATE_CARRIABLE_CLASSES if g in invalidated_set and g not in carried_gates]
+    print(f"carried {repo}#{change_id} {ctx.old_sha[:12]} -> {ctx.new_sha[:12]}")
+    print(f"  carried: {', '.join(carried_list) if carried_list else 'none'}")
+    print(f"  invalidated: {', '.join(invalidated_list) if invalidated_list else 'none'}")
+
+
 op = sys.argv[1]
 path = sys.argv[2]
 parent = os.path.dirname(path)
@@ -150,11 +494,14 @@ try:
         except FileNotFoundError:
             pass
         sys.exit(0)
+    if op == "carry":
+        _op_carry(path, parent, sys.argv[3:13])
+        sys.exit(0)
     repo, change_id, gate, verdict, findings_s, head, model = sys.argv[3:10]
     profile = sys.argv[10] if len(sys.argv) > 10 else ""
     findings = int(findings_s)
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    entry = {"verdict": verdict, "findings": findings, "model": model, "at": now}
+    entry = {"verdict": verdict, "findings": findings, "model": model, "at": now, "reviewed_head": head}
     data = None
     if os.path.isfile(path):
         with open(path, encoding="utf-8") as fh:
@@ -166,30 +513,15 @@ try:
     if profile:
         data["profile"] = profile
     data["gates"][gate] = entry
-    tmp_fd, tmp_path = tempfile.mkstemp(prefix=f"{os.path.basename(path)}.tmp.", dir=parent)
-    try:
-        with os.fdopen(tmp_fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=2)
-            fh.write("\n")
-        os.replace(tmp_path, path)
-    except BaseException:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
-        raise
-    hist_path = f"{path[:-5]}.history.jsonl" if path.endswith(".json") else f"{path}.history.jsonl"
+    _write_json_atomic(path, parent, data)
     hist_entry = {
         "repo": repo, "id": change_id, "head": head, "gate": gate,
         "verdict": verdict, "findings": findings, "model": model, "at": now,
+        "reviewed_head": head, "carried": False,
     }
     if profile:
         hist_entry["profile"] = profile
-    try:
-        with open(hist_path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(hist_entry, separators=(",", ":")) + "\n")
-    except OSError:
-        sys.exit(1)
+    _append_history(path, [hist_entry])
 finally:
     os.close(fd)
 PY
@@ -213,6 +545,38 @@ cmd_record() {
   local path; path="$(ledger_path "$repo" "$id")"
   run_locked_ledger_op record "$path" "$repo" "$id" "$gate" "$verdict" "$findings" "$head" "$model" "$profile"
   echo "recorded $gate=$verdict ($findings findings, $model) for $repo#$id @ ${head:0:12}"
+}
+
+cmd_carry() {
+  local repo_dir="" base_ref=""
+  local -a pos=()
+  while (( $# )); do
+    case "$1" in
+      --repo-dir) [[ $# -ge 2 && -n "$2" ]] || usage; repo_dir="$2"; shift 2 ;;
+      --base) [[ $# -ge 2 && -n "$2" ]] || usage; base_ref="$2"; shift 2 ;;
+      -*) usage ;;
+      *) pos+=("$1"); shift ;;
+    esac
+  done
+  [[ ${#pos[@]} -eq 4 && -n "$repo_dir" ]] || usage
+  if [[ ! -d "$repo_dir" ]]; then
+    echo "gate-ledger: --repo-dir does not exist: $repo_dir" >&2
+    exit 2
+  fi
+  local repo="${pos[0]}" id="${pos[1]}" old_head="${pos[2]}" new_head="${pos[3]}"
+  local gates_out required_csv=""
+  gates_out="$(resolve_required_gates "$repo_dir")" || return $?
+  if [[ "$gates_out" != "NONE" ]]; then
+    required_csv="$(printf '%s' "$gates_out" | paste -sd, -)"
+  fi
+  local doc_set=0 doc_raw=""
+  if doc_raw="$("$BIN_DIR/dev-process" get doc_paths --repo "$repo_dir" 2>/dev/null)"; then
+    doc_set=1
+  fi
+  local path legacy_path=""
+  path="$(ledger_path "$repo" "$id")"
+  [[ -n "$LEGACY_LEDGER_ROOT" ]] && legacy_path="$(ledger_path "$repo" "$id" "$LEGACY_LEDGER_ROOT")"
+  run_locked_ledger_op carry "$path" "$legacy_path" "$repo" "$id" "$old_head" "$new_head" "$repo_dir" "$base_ref" "$doc_set" "$doc_raw" "$required_csv"
 }
 
 cmd_check() {
@@ -296,17 +660,33 @@ cmd_stats() {
   done < <(find -H "${dirs[@]}" -name '*.history.jsonl' 2>/dev/null))"
   [[ -n "$data" ]] || { echo "no history"; return 0; }
   jq -rs '
-    (["gate", "records", "not_clean", "findings"] | @tsv),
-    (group_by(.gate)[] | [.[0].gate, length, (map(select(.verdict != "PASS" or .findings != 0)) | length), (map(.findings) | add)] | @tsv),
+    (["gate", "records", "fresh", "carried", "not_clean", "findings"] | @tsv),
+    (group_by(.gate)[] | [
+      .[0].gate,
+      length,
+      (map(select((.carried // false) | not)) | length),
+      (map(select(.carried == true)) | length),
+      (map(select(.verdict != "PASS" or .findings != 0)) | length),
+      (map(.findings) | add)
+    ] | @tsv),
     "",
-    (["repo", "id", "heads", "records", "findings"] | @tsv),
-    (group_by([.repo, .id])[] | [.[0].repo, .[0].id, (map(.head) | unique | length), length, (map(.findings) | add)] | @tsv)
+    (["repo", "id", "heads", "records", "fresh", "carried", "findings"] | @tsv),
+    (group_by([.repo, .id])[] | [
+      .[0].repo,
+      .[0].id,
+      (map(.head) | unique | length),
+      length,
+      (map(select((.carried // false) | not)) | length),
+      (map(select(.carried == true)) | length),
+      (map(.findings) | add)
+    ] | @tsv)
   ' <<< "$data"
 }
 
 cmd="$1"; shift
 case "$cmd" in
   record) cmd_record "$@" ;;
+  carry)  cmd_carry "$@" ;;
   check)  cmd_check "$@" ;;
   show)   cmd_show "$@" ;;
   reset)  cmd_reset "$@" ;;

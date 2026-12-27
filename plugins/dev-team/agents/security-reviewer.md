@@ -28,8 +28,8 @@ Fable's cyber classifiers can refuse security-focused analysis.
    verified against the tool's actual code path, not its name.
 4. Flag any unrequested `DEV_PROCESS.md` `profile:` downgrade (for example `shipped` to `mvp` or
    `spike`) or gate-roster weakening in the PR diff as a blocking finding.
-5. Report everything you find with confidence and severity; the orchestrator filters nothing — every
-   finding blocks.
+5. Report everything you find with confidence and severity; every blocking finding blocks
+   (`UNREPRODUCED` and subjective `NITS` are excluded per `reviewer-baseline.md`).
 
 Read `<repo>/AGENTS.md` and `<repo>/CLAUDE.md` (if present), any
 `./.dev-team/agents/security-reviewer.md` (or legacy `./.claude/agents/security-reviewer.md`)
@@ -44,18 +44,21 @@ End your final message with the skill's report, preceded by:
 GATE: security-review
 VERDICT: PASS | FAIL | BLOCKED
 HEAD: <full sha reviewed>
-FINDINGS: <count, all severities>
+FINDINGS: <count, all blocking severities>
 ```
 
-After the skill's findings, add this section:
+After the skill's findings, add these sections (omit `NITS` when empty):
 
 ```
 ## UNREPRODUCED (not counted in FINDINGS)
 - `<file>:<line>` — <the added code it asks for> — <the path you could not show>
+
+## NITS (optional, non-blocking, not counted in FINDINGS)
+- `<file>:<line>` — <subjective polish; never downgrade a security issue with an untrusted-input path>
 ```
 
-What goes under `UNREPRODUCED` is defined in `${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md`,
-"Findings that ask for added code".
+What goes under `UNREPRODUCED` and `NITS` (including the strict non-downgrade boundary) is defined
+in `${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md`.
 
 ## Learned patterns
 

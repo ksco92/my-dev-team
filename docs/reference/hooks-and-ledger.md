@@ -56,6 +56,14 @@ HEAD: <7-40 hex sha>
 FINDINGS: <non-negative integer>
 ```
 
+### Blocking findings vs. `UNREPRODUCED` and `NITS`
+
+`FINDINGS` counts blocking defects only (`PASS` requires `FINDINGS: 0`); `## UNREPRODUCED`
+(unreproduced added-code requests, filed as follow-ups) and `## NITS` (subjective polish, never
+triggering a standalone fix round) are optional non-blocking headings excluded from `FINDINGS`. See
+[`plugins/dev-team/context/reviewer-baseline.md`](../../plugins/dev-team/context/reviewer-baseline.md)
+for the strict non-downgrade boundary.
+
 [`plugins/dev-team/hooks/verdict-guard.sh`](../../plugins/dev-team/hooks/verdict-guard.sh) validates
 that block for the five review-gate agent types (stripping an optional `dev-team:` prefix):
 
@@ -103,6 +111,7 @@ verdicts per change with `fcntl.flock` locking and atomic temp-file replacement 
 
 ```
 gate-ledger record <repo-key> <id> <gate> <PASS|FAIL|BLOCKED> <findings> <head-sha> <model> [--repo-dir <dir>]
+gate-ledger carry  <repo-key> <id> <old-head> <new-head> --repo-dir <dir> [--base <ref>]
 gate-ledger check  <repo-key> <id> <head-sha> [--repo-dir <dir>]
 gate-ledger show   <repo-key> <id>
 gate-ledger reset  <repo-key> <id>
@@ -116,15 +125,62 @@ gate-ledger stats  [<repo-key>]
 - `<findings>` is a non-negative integer.
 - `<model>` matches `<model>` or `<model>@<effort>`, where `<effort>` is one of `off`, `minimal`,
   `low`, `medium`, `high`, `xhigh`, `max`, or `ultra`.
-- Recording a verdict at a different `head-sha` than the ledger's stored `head` resets all other
-  gates in `<id>.json`. Optional `--repo-dir <dir>` resolves the repo's `profile` via
-  `dev-process profile` (defaulting to `$CLAUDE_PROJECT_DIR`, git-toplevel, and cwd fallback when
-  omitted) and stores `profile` in both the ledger JSON and `.history.jsonl` when available.
+- Recording a verdict directly at a different `head-sha` than the ledger's stored `head` resets all
+  other gates in `<id>.json`. Every recorded gate stores `"reviewed_head": <head-sha>`. Optional
+  `--repo-dir <dir>` resolves the repo's `profile` via `dev-process profile` (defaulting to
+  `$CLAUDE_PROJECT_DIR`, git-toplevel, and cwd fallback when omitted) and stores `profile` in both
+  the ledger JSON and `.history.jsonl` when available.
 - `check` exits `0` when every required gate is `PASS` with `0` findings at `<head-sha>` (or when
   `dev-process gates` returns `NONE` for `profile: spike`, printing
   `profile=spike: no review gates required` with no ledger required), `1` when missing, stale, or
   unclean, and `2` on invalid usage, missing `--repo-dir`, invalid/empty `profile`, empty roster, or
   unknown gate name.
+
+### Path-aware verdict carry
+
+`gate-ledger carry <repo-key> <id> <old-head> <new-head> --repo-dir <dir> [--base <ref>]` runs under
+the same `fcntl.flock` lock, verifies the ledger's current `head` matches `<old-head>` and both SHAs
+are valid distinct commits in `--repo-dir` (self-carry fails closed), resolves `--base` (defaulting
+to the first valid ref among `origin/main`, `origin/master`, `main`, `master`), and advances the
+ledger to `<new-head>` (preserving any stored `profile`) while keeping only eligible clean verdicts
+(`PASS` with `findings == 0`; `FAIL`, `BLOCKED`, and `findings > 0` are never carried).
+
+For each clean gate, `carry` evaluates the cumulative delta from that gate's stored `reviewed_head`
+(defaulting to `<old-head>` for legacy entries) to `<new-head>` fail-closed using git plumbing
+(`git diff-tree -r --no-renames -z`):
+
+- **`REBASE_IDENTICAL`** (`carry_reason: "rebase-identical"`): `diff-tree` entries for
+  `old_base..reviewed_head` equal `new_base..<new-head>` (matching path, modes, blob SHAs, and
+  status without passing filenames as CLI pathspecs), and `old_base..new_base` does not overlap any
+  PR-touched path or touch `**/.github/**`, `**/DEV_PROCESS.md`, or CI config files (matched
+  case-insensitively). Carries all five gates.
+- **Same-base path classification** (`old_base == new_base`, `git diff-tree -r --no-renames -z`):
+  non-regular modes (symlinks `120000`, gitlinks `160000`) and executable `PURE_DOCS` (`100755`)
+  classify as `CODE_OR_CONFIG`. Regular paths classify fail-closed into `PURE_DOCS` (`README.md`,
+  `CHANGELOG.md`, `CONTRIBUTING.md`, non-code license files `LICENSE`, `LICENSE.md`, `LICENSE.txt`,
+  `LICENSE-<suffix>` where `<suffix>` matches `[A-Za-z0-9_-]+`, and `docs/**/*.md`, optionally
+  narrowed — never widened — by `doc_paths:` in `DEV_PROCESS.md` frontmatter), `TESTS_ONLY`
+  (`**/tests/**/*`, `**/test/**/*`, `**/*_test.*`, `**/*.test.*`, `**/*.spec.*`, `**/test_*.*`,
+  excluding docs, manifests, lockfiles, configs, workflows, and hooks case-insensitively), or
+  `CODE_OR_CONFIG` (everything else, including all control-plane files matched case-insensitively:
+  `**/DEV_PROCESS.md`, `**/CLAUDE.md`, `**/AGENTS.md`, `**/SKILL.md`, `**/skills/**`,
+  `**/agents/**`, `**/context/**`, `**/hooks/**`, `**/.github/**`, `**/.dev-team/**`,
+  `**/.claude/**`).
+- **Different base without `REBASE_IDENTICAL`**: fails closed (`CODE_OR_CONFIG`, invalidates).
+
+| Gate              | `REBASE_IDENTICAL` | `PURE_DOCS` | `TESTS_ONLY` | `CODE_OR_CONFIG` |
+| ----------------- | ------------------ | ----------- | ------------ | ---------------- |
+| `pr-reviewer`     | carry              | carry       | invalidate   | invalidate       |
+| `code-health`     | carry              | carry       | invalidate   | invalidate       |
+| `security-review` | carry              | carry       | carry        | invalidate       |
+| `readme-writer`   | carry              | invalidate  | carry        | invalidate       |
+| `oss-reviewer`    | carry              | invalidate  | invalidate   | invalidate       |
+
+A gate carries on a same-base delta only when every changed path in `reviewed_head..<new-head>`
+falls in its allowed set (`carry_reason`: `"pure-docs"`, `"tests-only"`, or
+`"pure-docs+tests-only"`). Carried entries preserve `reviewed_head`, record `carried_from` and
+`carry_reason`, and log `"carried": true` in `<id>.history.jsonl`. Invalidated gates are dropped and
+printed so only they re-run on `<new-head>`.
 
 ### Roots, slugging, and legacy fallback
 
@@ -159,17 +215,19 @@ from an unmerged PR branch or working-tree edit; for local `git merge` on `main`
 ### History and `stats`
 
 Every `record` appends one compact JSON line (`repo`, `id`, `head`, `gate`, `verdict`, `findings`,
-`model`, `at`, plus `profile` when resolved) to `<ledger-root>/<repo-slug>/<id>.history.jsonl`.
-Neither a new `head-sha` nor `reset` deletes history lines.
+`model`, `at`, `reviewed_head`, `carried: false`, plus `profile` when resolved) to
+`<ledger-root>/<repo-slug>/<id>.history.jsonl`; every carried gate from `carry` appends a line with
+`carried: true`, `reviewed_head`, `carried_from`, `carry_reason` (plus `profile` when set). Neither
+a new `head-sha` nor `reset` deletes history lines.
 
 `gate-ledger stats [<repo-key>]` scans `*.history.jsonl` under the active ledger root (plus the
 legacy fallback root; see
 [Roots, slugging, and legacy fallback](#roots-slugging-and-legacy-fallback)) and prints two
-tab-separated tables:
+tab-separated tables (treating legacy rows without `carried` as fresh):
 
-1. Per gate: `gate`, `records`, `not_clean` (records where `verdict != "PASS"` or `findings != 0`),
-   `findings`.
-2. Per change: `repo`, `id`, `heads` (distinct heads), `records`, `findings`.
+1. Per gate: `gate`, `records`, `fresh`, `carried`, `not_clean` (records where `verdict != "PASS"`
+   or `findings != 0`), `findings`.
+2. Per change: `repo`, `id`, `heads` (distinct heads), `records`, `fresh`, `carried`, `findings`.
 
 Prints `no history` when no history files exist.
 

@@ -33,7 +33,8 @@ implementer → PR → profile review gates → fix-until-clean → merge. Proce
 `shipped`) scales tickets, coverage, and gates (`GATE_LEDGER_GATES > gates: > profile:`;
 `dev-process-contract.md`): `spike` skips ledger gates on `main`/`master` without override (push and
 CI guards stay active); `mvp` runs `pr-reviewer` + `security-review` (80% coverage,
-Critical/Major/security block); `shipped` runs all five (95%+, nits block).
+Critical/Major/security block); `shipped` runs all five (95%+, blocking findings block; subjective
+`NITS` do not).
 
 **Tiered delegation.** Difficulty sets spec depth and resolves `(Model, Effort, Backend)` from the
 active harness's `## Models` table (injected at SessionStart; see `dev-process-contract.md`). Stay
@@ -83,38 +84,39 @@ tracker-less.
 - The merge gate is a mechanism, not a verdict: `hooks/merge-gate.sh` (PreToolUse,
   `hooks/hooks.json`) refuses guarded merge forms unless `bin/gate-ledger` shows every required gate
   (`dev-process gates` from `main`/`master`, else user-tier, else `shipped`; `profile=spike` without
-  override skips ledger checks with a stderr notice) PASS with zero findings at head (per-form
-  checks in `context/dev-process-contract.md`). Each record names the gate model. It also refuses a
-  `git push` of any non-main ref onto `main`, and any force or delete push of `main`. A reviewer
-  PASS is necessary, never sufficient. Owner-only bypass: `<ledger-root>/.bypass`
-  (`$GATE_LEDGER_ROOT`, else `$DEV_TEAM_HOME/gate-ledger`, else
-  `${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger`; non-absolute overrides ignored; legacy
+  override skips ledger checks with a stderr notice) PASS with zero findings at head
+  (`context/dev-process-contract.md`). Each record names model and `reviewed_head`;
+  `gate-ledger carry` advances clean PASS/0 verdicts fail-closed across doc/test/clean-rebase deltas
+  and drops invalidated gates. It also refuses a `git push` of any non-`main` ref onto `main`, and
+  any force or delete push of `main`. A reviewer PASS is necessary, never sufficient. Owner-only
+  bypass: `<ledger-root>/.bypass` (`$GATE_LEDGER_ROOT`, else `$DEV_TEAM_HOME/gate-ledger`, else
+  `${XDG_CONFIG_HOME:-$HOME/.config}/dev-team/gate-ledger`; non-absolute ignored; legacy
   `~/.claude/gate-ledger/.bypass` when neither `$GATE_LEDGER_ROOT` nor `$DEV_TEAM_HOME` is
   absolute).
-- Every blocking finding from every gate is fixed, never waived; unreproduced items
-  (`reviewer-baseline.md`) are filed, not fixed. Tier-escalation first; the user only when a finding
-  survives three attempts at `high`, a gate returns BLOCKED, or two findings contradict.
-- A repo's own `CLAUDE.md` may disable auto-merge, change the merge method, or tighten the checks. A
-  per-request "don't auto-merge" always wins.
+- Fix every blocking finding, never waive; file `UNREPRODUCED` items, and treat subjective `NITS` as
+  non-blocking polish that never triggers a standalone fix round (`reviewer-baseline.md`). Escalate
+  tiers first; involve the user only after three failed `high` attempts, a `BLOCKED` gate, or
+  contradicting findings.
+- A repo's `CLAUDE.md` may disable auto-merge, change merge method, or tighten checks. A per-request
+  "don't auto-merge" always wins.
 
 ## Versioning (semver `x.y.z`)
 
 The bump is set by the largest change in the PR; the test for breaking is: would a consumer have to
 change code, command, or config to upgrade?
 
-- `x` major: a compatibility break or sweeping overhaul of the public surface (removed/renamed/
-  retyped export, changed CLI command/flag/output/exit code, changed config or schema, a relied-on
-  behavior change).
+- `x` major: compatibility break or sweeping public-surface overhaul (removed/renamed/retyped
+  export, changed CLI command/flag/output/exit code, changed config/schema, relied-on behavior
+  change).
 - `y` minor: backward-compatible new functionality, notable upgrades, notable bug fixes.
 - `z` patch: everything else — small fixes, docs, CI/tooling, dependency bumps, internal refactors.
 
 "Public surface" is exports + types for a library; commands/flags/output/exit codes for a CLI; the
-spec + schema for a standard.
+spec and schema for a standard.
 
 **Major version zero is experimental.** On `0.y.z`, never bump to `1.0.0` on your own — that is the
-owner's stability signal. A would-be major bumps the minor (`0.(y+1).0`); patch-level changes still
-bump patch. So on v0: breaking / architectural / feature → `0.(y+1).0`; small fix / docs / internal
-→ `0.y.(z+1)`.
+owner's stability signal: breaking/architectural/feature → `0.(y+1).0`; small fix/docs/internal →
+`0.y.(z+1)`.
 
 ## Commit authorship (binding, all repos)
 
@@ -125,18 +127,14 @@ default.
 
 ## Where lessons go (binding)
 
-These files and the context guides are living documents, and the home of a lesson is decided by one
-test: _would it be true in a different repo?_ A lesson true in one repo goes to that repo's
-`.dev-team/rules/<topic>.md` (or legacy `.claude/rules/<topic>.md`) or the agent's project memory
-(`.claude/agent-memory/<agent>/`), never to these global files. State the rule, not the incident —
-the git log keeps the archaeology: one imperative sentence, two at most, no date, no repo or PR
-name, no "added after" tail. Keep `## Learned patterns` under ~20 entries and this file under about
-9,500 characters: it loads into every session through the SessionStart hook, which inlines at most
-10,000 characters and replaces a longer file with a pointer.
+Home of a lesson: _would it be true in a different repo?_ Repo-specific lessons go to
+`.dev-team/rules/<topic>.md` (legacy `.claude/rules/<topic>.md`) or `.claude/agent-memory/<agent>/`,
+never global files. State the rule, not the incident: one imperative sentence, two at most, no date,
+no repo/PR name, no "added after" tail. Keep `## Learned patterns` under ~20 entries and this file
+under ~9,500 chars (SessionStart inlines ≤10,000 chars).
 
-The `dev-team` plugin ships this file, and subagents never edit it: a proposed bullet carries its
-evidence (a command, a transcript line, or a gate finding), and the `lessons` skill decides its home
-in the plugin's files and lands it as a PR against the plugin's repository (`ksco92/my-dev-team`).
+Subagents never edit this plugin-shipped file: propose a bullet with evidence (command, transcript
+line, or gate finding), and the `lessons` skill lands it in `ksco92/my-dev-team`.
 
 ## Learned patterns
 

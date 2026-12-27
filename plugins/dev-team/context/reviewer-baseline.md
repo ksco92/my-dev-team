@@ -54,18 +54,50 @@ The rule leaves alone this closed list, and each still blocks with no reproducer
 - a failed acceptance criterion of the ticket, a test the ticket names included;
 - an unrequested `DEV_PROCESS.md` `profile:` downgrade or gate-roster weakening in the PR diff;
 - a request to remove or shorten;
-- a style or register finding.
+- a violation of an explicit quoted rule in project rules, coding guides, or policy (quote the rule
+  and `file:line`); purely subjective style or register polish belongs under `NITS` and does not
+  block.
+
+## Output taxonomy (`FINDINGS`, `UNREPRODUCED`, `NITS`)
+
+Every review gate classifies its output into three buckets:
+
+- **`FINDINGS`** (blocking; counted in `FINDINGS: <count>`): every defect that prevents `PASS` and
+  must be fixed before merge.
+- **`UNREPRODUCED`** (non-blocking; optional heading after findings, not counted in `FINDINGS`, does
+  not change the verdict): added-code requests lacking a reproducer, filed as follow-ups before
+  merge.
+- **`NITS`** (non-blocking; optional heading after `UNREPRODUCED`, not counted in `FINDINGS`, does
+  not change the verdict): purely subjective polish (wording preference, naming taste, or formatting
+  not governed by a quoted rule). When a recurring nit is objective enough to check mechanically,
+  emit a `Proposed linter rule:` bullet so it can be automated instead of enforced in prose.
+
+**Strict non-downgrade boundary.** Never downgrade any of the following to `NITS` (each is a
+blocking item counted in `FINDINGS`):
+
+- wrong behavior, logic bugs, data loss, or edge-case failures;
+- security issues with an untrusted-input path per the reproducer rule above;
+- failed ticket acceptance criteria or missing required tests;
+- false or drifted statements in docs, READMEs, or the PR body;
+- violations of an explicit quoted rule in `CLAUDE.md`, `AGENTS.md`, `.dev-team/rules/`, coding
+  guides, or `policy.md` (with rule quote and `file:line`);
+- objective AI-tells, comment-budget or bloat violations, over-engineering, or `preflight-scan`
+  defects.
 
 ## Profile-aware blocking bar
 
 The active `DEV_PROCESS.md` `profile:` (`spike`, `mvp`, `shipped`, default `shipped`) sets what
-`FINDINGS` counts as blocking. Under `spike`, no review gates block unless `gates:` overrides. Under
-`shipped`, every finding at any severity blocks, nits included (`PASS` requires `FINDINGS: 0`).
-Under `mvp`, Critical, Major, and all security findings block; place Minor nits in a separate
-non-blocking notes section excluded from `FINDINGS` (like `UNREPRODUCED`) so `VERDICT: PASS` with
-`FINDINGS: 0` passes `verdict-guard.sh` and `gate-ledger check`. Unrequested `DEV_PROCESS.md`
-`profile:` downgrades and gate-roster weakenings always block regardless of profile (see the closed
-list above).
+`FINDINGS` counts as blocking within the taxonomy above:
+
+- **`spike`**: no review gates run unless `gates:` overrides.
+- **`shipped`**: every objective defect at any severity blocks (`PASS` requires `FINDINGS: 0`);
+  purely subjective polish belongs under `NITS` and does not block.
+- **`mvp`**: Critical, Major, and all security findings block; place Minor notes and subjective
+  polish under `NITS` (excluded from `FINDINGS`, like `UNREPRODUCED`) so `VERDICT: PASS` with
+  `FINDINGS: 0` passes `verdict-guard.sh` and `gate-ledger check`.
+
+Unrequested `DEV_PROCESS.md` `profile:` downgrades and gate-roster weakenings always block
+regardless of profile (see the closed list above).
 
 ## What a probe never does
 
