@@ -708,5 +708,35 @@ check "local merge fails closed when mktemp fails" "$out" "2 merge-gate: could n
 out="$(PATH="$fail_mktemp_bin:$PATH" gate 'gh pr merge 12 --repo lp/repo' "$lp_gh")"
 check "gh pr merge fails closed when mktemp fails" "$out" "2 merge-gate: could not create temporary directory."
 
+# Carried + re-recorded PASS verdicts at new head pass merge-gate; missing any invalidated gate is denied.
+carry_repo="$TMP/carry-mg"
+mkdir -p "$carry_repo"
+git -C "$carry_repo" init -q -b main
+printf '# Title\n' >"$carry_repo/README.md"
+git_t "$carry_repo" add README.md
+git_t "$carry_repo" commit -q -m "base"
+git -C "$carry_repo" checkout -qb feature/carry
+printf 'code\n' >"$carry_repo/app.py"
+git_t "$carry_repo" add app.py
+git_t "$carry_repo" commit -q -m "feat"
+carry_old="$(git -C "$carry_repo" rev-parse HEAD)"
+carry_key="$(git -C "$carry_repo" rev-parse --show-toplevel)"
+record_five "$carry_key" feature/carry "$carry_old"
+printf '# Updated\n' >"$carry_repo/README.md"
+git_t "$carry_repo" commit -q -am "docs fix"
+carry_new="$(git -C "$carry_repo" rev-parse HEAD)"
+git -C "$carry_repo" checkout -q main
+"$LEDGER" carry "$carry_key" feature/carry "$carry_old" "$carry_new" --repo-dir "$carry_repo" >/dev/null
+out="$(gate 'git merge feature/carry' "$carry_repo")"
+check "merge-gate denies merge after carry while invalidated gates are missing" \
+  "${out%% *}" "2"
+"$LEDGER" record "$carry_key" feature/carry oss-reviewer PASS 0 "$carry_new" sonnet >/dev/null
+out="$(gate 'git merge feature/carry' "$carry_repo")"
+check "merge-gate denies merge while one invalidated gate (readme-writer) is still missing" \
+  "${out%% *}" "2"
+"$LEDGER" record "$carry_key" feature/carry readme-writer PASS 0 "$carry_new" sonnet >/dev/null
+check "merge-gate allows merge once carried + re-recorded verdicts all PASS at new head" \
+  "$(gate 'git merge feature/carry' "$carry_repo")" "0 "
+
 echo "$pass passed, $fail failed"
 (( fail == 0 ))

@@ -305,27 +305,38 @@ ${CLAUDE_PLUGIN_ROOT}/bin/gate-ledger record <repo-key> <change-id> <gate> <PASS
 `<repo-key>` and `<change-id>` are what the process file's Repo key operation names. Gate names:
 `pr-reviewer code-health oss-reviewer security-review readme-writer`. `<model>` is
 `<model>@<effort>` when effort is set, else `<model>`. Optional `--repo-dir <dir>` records the
-resolved `profile` alongside the verdict. A record at a new head resets the others; every gate is
-re-recorded at the new head, by a re-run or by the 5.2 carry proof.
+resolved `profile` alongside the verdict. A direct `record` at a new head resets all other gates;
+after a fix push or rebase, run `gate-ledger carry` (5.2) to advance eligible verdicts and re-run
+only invalidated gates.
 
 Gate a PR on its own diff. Repo-level findings a full-scope pass surfaces in files the PR never
 touched become a follow-up ticket (File a follow-up operation) with their own fix PR — otherwise
-nothing merges until the whole repo is pristine and the `shipped` nits-block bar deadlocks against
-itself.
+nothing merges until the whole repo is pristine and the `shipped` zero-findings bar deadlocks
+against itself.
 
 ### 5.2 Fix until clean
 
-Merge every gate's blocking findings into one set. Blocking follows the active profile: under
-`shipped`, any finding at any severity blocks (nits included); under `mvp`, Critical, Major, and all
-security findings block while Minor nits are noted without blocking (unrequested `DEV_PROCESS.md`
-`profile:` downgrades always block). Items a gate lists under `UNREPRODUCED` stay out of the fix
-brief. Send the whole set to the slice's implementer at its current tier as a fix brief quoting each
-`file:line` (prefer `SendMessage` to the same agent — it keeps its context — over relaunching).
-Re-run the gates on the new head. Two proofs carry every gate's verdict to the new head without a
-re-run: when a cycle's only prescribed change is mechanical (delete these lines, fix this PR body),
-a deterministic diff proof (`git diff -w old..new` shows exactly the prescribed edit); and for a
-clean rebase, per-path object-hash equality for every file the PR touches, onto a main that added no
-file or CI leg the PR must pass. Anything with semantic content re-runs every gate.
+Merge every gate's blocking `FINDINGS` into one set. Blocking follows the active profile
+(`reviewer-baseline.md`): under `shipped`, every objective defect at any severity blocks while
+subjective `NITS` do not; under `mvp`, Critical, Major, and all security findings block while Minor
+notes and subjective `NITS` do not (unrequested `DEV_PROCESS.md` `profile:` downgrades always
+block). Items under `UNREPRODUCED` stay out of the fix brief (filed as follow-ups before merge).
+Never open a standalone fix round for `NITS` alone; when a blocking finding already requires a fix
+brief, you may include actionable `NITS` in that same brief at zero extra round cost. Send the fix
+brief to the slice's implementer at its current tier quoting each `file:line` (prefer `SendMessage`
+to the same agent — it keeps its context — over relaunching).
+
+After every fix push or rebase, run the Carry ledger operation instead of manual prose carry proofs:
+
+```
+${CLAUDE_PLUGIN_ROOT}/bin/gate-ledger carry <repo-key> <change-id> <old-head> <new-head> --repo-dir <dir> [--base <ref>]
+```
+
+`gate-ledger carry` checks each clean (`PASS`, `0` findings) gate's cumulative
+`reviewed_head -> <new-head>` delta fail-closed (`REBASE_IDENTICAL`, `PURE_DOCS`, `TESTS_ONLY`, or
+`CODE_OR_CONFIG`), keeps eligible gates, drops invalidated ones, and prints which gates must re-run.
+Re-run only the invalidated gates on `<new-head>` (any production source, config, manifest,
+workflow, or control-plane change invalidates all required gates).
 
 A fix brief never prescribes prose. A finding that asks why something is safe, correct, or
 equivalent is briefed as "add a test", "tighten the type", or "one-line pointer to where the proof
@@ -334,12 +345,12 @@ what the round removes. Fix rounds are where doc comments grow into essays, one 
 a time, and the code-health gate counts prose added versus removed on re-review.
 
 Escalate the tier before the user: when `trivial` runs on a local/non-SOTA model distinct from the
-gate tier, allow at most one local fix pass for mechanical nits (re-passing the two-step local
-pre-flight before re-review), and escalate on strike 1 to `low` (re-tagging the ticket to `low`) if
-gates find a logic, structural, or security defect, if that single local nit pass does not turn
-clean, or if local tests fail twice before opening the PR. A `low` slice that reports ambiguity gets
-a fuller issue first; any slice below `high` where the same finding survives two fix attempts moves
-up one tier (`trivial -> low -> medium -> high`) using that tier's resolved
+gate tier, allow at most one local fix pass for mechanical minor findings (re-passing the two-step
+local pre-flight before re-review), and escalate on strike 1 to `low` (re-tagging the ticket to
+`low`) if gates find a logic, structural, or security defect, if that single local fix pass does not
+turn clean, or if local tests fail twice before opening the PR. A `low` slice that reports ambiguity
+gets a fuller issue first; any slice below `high` where the same finding survives two fix attempts
+moves up one tier (`trivial -> low -> medium -> high`) using that tier's resolved
 `(Model, Effort, Backend)`. Only when a finding survives three attempts at `high`, a gate returns
 BLOCKED, or two findings contradict, hand the PR to the user with the surviving findings, the tier
 history, and the last attempt. Do not merge.

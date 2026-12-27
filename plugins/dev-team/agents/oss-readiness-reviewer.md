@@ -39,7 +39,10 @@ End your final message with the skill's report, preceded by:
 GATE: oss-reviewer
 VERDICT: PASS | FAIL | BLOCKED
 HEAD: <full sha reviewed>
-FINDINGS: <count, all severities>
+FINDINGS: <count, all blocking severities>
 ```
 
-PASS means zero findings at any severity. The skill's own PASS WITH CONCERNS maps to FAIL here.
+PASS means zero blocking findings (`FINDINGS: 0`). The skill's own PASS WITH CONCERNS maps to FAIL
+here. Put purely subjective polish under an optional `## NITS (not counted in FINDINGS)` heading;
+never downgrade objective AI-tells, license/manifest defects, `preflight-scan` faults, or
+quoted-rule violations to `NITS` (see `${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md`).

@@ -40,10 +40,11 @@ file to copy is `${CLAUDE_PLUGIN_ROOT}/templates/DEV_PROCESS.md`.
 
 ## Format
 
-YAML frontmatter with four required keys and two optional keys, then eight required `## ` sections
-in the order below, plus an optional `## Models` section. A heading starts with its section's first
-word (`## Tracker: Asana`, `## Code host: GitHub`), which `dev-process show <word>` matches by
-`[a-z]+` prefix; `show --without <word>` matches the full `[a-z0-9_-]+` word.
+YAML frontmatter with four required keys and three optional keys (`profile`, `gates`, `doc_paths`),
+then eight required `## ` sections in the order below, plus an optional `## Models` section. A
+heading starts with its section's first word (`## Tracker: Asana`, `## Code host: GitHub`), which
+`dev-process show <word>` matches by `[a-z]+` prefix; `show --without <word>` matches the full
+`[a-z0-9_-]+` word.
 
 | Key            | Values                                                                                                                                |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
@@ -53,17 +54,18 @@ word (`## Tracker: Asana`, `## Code host: GitHub`), which `dev-process show <wor
 | `merge_method` | `squash`, `merge`, or `rebase`                                                                                                        |
 | `profile`      | optional lifecycle profile: `spike`, `mvp`, or `shipped`; defaults to `shipped` when omitted; empty or unknown values exit `2`        |
 | `gates`        | optional comma-separated subset of the five gate names overriding the profile default; empty explicit value or unknown gate exits `2` |
+| `doc_paths`    | optional comma-separated globs narrowing `gate-ledger carry` `PURE_DOCS` within non-control-plane docs (never widens)                 |
 
 ### Lifecycle profiles
 
 Optional `profile:` declares repository maturity once and scales ticket depth, test/coverage floors,
 review-gate rosters, and blocking bars:
 
-| Profile   | Default gates (`dev-process gates`)                                              | Blocking bar                                            | Ticket depth                                         | Test / coverage floor                 | Graduation trigger                                                       |
-| --------- | -------------------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------ |
-| `spike`   | `NONE` (zero review gates)                                                       | None (ledger skipped on `main`/`master`; CI still runs) | Optional or lightweight slice list                   | Live verification + format/typecheck  | Real users, persisted state, or deployed infrastructure → `mvp`          |
-| `mvp`     | `pr-reviewer`, `security-review`                                                 | Critical, Major, and security findings; Minor noted     | Lightweight (Context, Requirements, Acceptance, OOS) | 80% coverage on new code, no mutation | Public/OSS release, external API consumers, or stability SLA → `shipped` |
-| `shipped` | `pr-reviewer`, `code-health`, `oss-reviewer`, `security-review`, `readme-writer` | Every finding blocks, nits included                     | Full template                                        | 95%+ coverage standard                | Default when `profile:` is omitted                                       |
+| Profile   | Default gates (`dev-process gates`)                                              | Blocking bar                                                      | Ticket depth                                         | Test / coverage floor                 | Graduation trigger                                                       |
+| --------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------ |
+| `spike`   | `NONE` (zero review gates)                                                       | None (ledger skipped on `main`/`master`; CI still runs)           | Optional or lightweight slice list                   | Live verification + format/typecheck  | Real users, persisted state, or deployed infrastructure → `mvp`          |
+| `mvp`     | `pr-reviewer`, `security-review`                                                 | Critical, Major, and security findings; Minor notes/NITS excluded | Lightweight (Context, Requirements, Acceptance, OOS) | 80% coverage on new code, no mutation | Public/OSS release, external API consumers, or stability SLA → `shipped` |
+| `shipped` | `pr-reviewer`, `code-health`, `oss-reviewer`, `security-review`, `readme-writer` | Every blocking finding blocks (subjective `NITS` do not)          | Full template                                        | 95%+ coverage standard                | Default when `profile:` is omitted                                       |
 
 Gate-roster precedence is `GATE_LEDGER_GATES` env var > explicit `gates:` in `DEV_PROCESS.md`
 frontmatter > `profile:` default roster. An empty `GATE_LEDGER_GATES`, an empty explicit `gates:`
@@ -198,12 +200,13 @@ mode off.
 
 ## Gates and ledger
 
-| Operation      | Called by                        | Inputs                                                    | The file states                                                                                                  |
-| -------------- | -------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Gate roster    | tpm, Phase 5                     | none                                                      | the required gates (`dev-process gates`: `GATE_LEDGER_GATES > gates: > profile:`) and the profile's blocking bar |
-| Record verdict | tpm as each verdict lands        | repo key, change id, gate, verdict, findings, head, model | the `gate-ledger record` invocation (optional `--repo-dir <dir>` records the resolved `profile`)                 |
-| Check ledger   | tpm before merge; the merge hook | repo key, change id, head                                 | the `gate-ledger check` invocation (`profile=spike` with no override exits 0 with no ledger required)            |
-| Show ledger    | tpm, final count                 | repo key, change id                                       | the `gate-ledger show` invocation                                                                                |
+| Operation      | Called by                        | Inputs                                                           | The file states                                                                                                                    |
+| -------------- | -------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Gate roster    | tpm, Phase 5                     | none                                                             | the required gates (`dev-process gates`: `GATE_LEDGER_GATES > gates: > profile:`) and the profile's blocking bar (`NITS` excluded) |
+| Record verdict | tpm as each verdict lands        | repo key, change id, gate, verdict, findings, head, model        | the `gate-ledger record` invocation (optional `--repo-dir <dir>` records the resolved `profile`)                                   |
+| Carry ledger   | tpm after fix commits or rebases | repo key, change id, old head, new head, repo dir, optional base | the `gate-ledger carry` invocation                                                                                                 |
+| Check ledger   | tpm before merge; the merge hook | repo key, change id, head                                        | the `gate-ledger check` invocation (`profile=spike` with no override exits 0 with no ledger required)                              |
+| Show ledger    | tpm, final count                 | repo key, change id                                              | the `gate-ledger show` invocation                                                                                                  |
 
 ## Commits
 

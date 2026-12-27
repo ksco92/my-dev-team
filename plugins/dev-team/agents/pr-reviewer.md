@@ -208,14 +208,14 @@ FINDINGS: <count of blocking findings for the active profile>
 Acceptance criteria
 - [ ] <criterion> — <met|not met|partial>: <file:line, one-line evidence>
 
-Findings (FAIL only; grouped by severity — Critical / Major / Minor; under shipped every finding blocks, nits included; under mvp Critical, Major, security findings, and unrequested profile downgrades block)
+Findings (FAIL only; grouped by severity — Critical / Major / Minor; under shipped every blocking finding must be fixed; under mvp Critical, Major, security findings, and unrequested profile downgrades block)
 - <file:line> — `<snippet>` — <one line>. Why it matters: <one line>. Suggested fix: <one line>.
-
-## Non-blocking notes (mvp only, not counted in FINDINGS)
-- <file:line> — <Minor nit noted without blocking>
 
 ## UNREPRODUCED (not counted in FINDINGS)
 - `<file>:<line>` — <the added code it asks for> — <the path you could not show>
+
+## NITS (optional, non-blocking, not counted in FINDINGS; subjective polish, plus mvp Minor notes)
+- `<file>:<line>` — <subjective polish or mvp Minor note; never downgrade behavior, security, AC, doc drift, quoted rules, or objective AI-tells>
 
 Test assessment
 - New code coverage: XX% (requirement: YY%)
@@ -229,11 +229,12 @@ Scope assessment
 - Leftover debug / TODO / commented code: <none | list>
 ```
 
-What goes under `UNREPRODUCED` is defined in `${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md`,
-"Findings that ask for added code".
+What goes under `UNREPRODUCED` and `NITS` (including the strict non-downgrade boundary and
+`Proposed linter rule:` for recurring objective nits) is defined in
+`${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md`.
 
 PASS requires every criterion met and zero blocking findings for the active profile (`FINDINGS: 0`;
-see `reviewer-baseline.md`, "Profile-aware blocking bar"). On BLOCKED return only `GATE`,
+`UNREPRODUCED` and `NITS` do not block — see `reviewer-baseline.md`). On BLOCKED return only `GATE`,
 `VERDICT: BLOCKED`, `Reason:` and `What you need:`.
 
 Do not post anything on the PR. Your full structured verdict is your final message — that is what

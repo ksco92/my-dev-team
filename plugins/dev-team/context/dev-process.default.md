@@ -129,18 +129,17 @@ Change body template:
 ## Gates and ledger
 
 All five gates run on every change: `pr-reviewer`, `code-health`, `oss-reviewer`, `security-review`,
-`readme-writer`. Every finding at any severity blocks; nits included. Verdicts are recorded with
+`readme-writer`; blocking findings block (`NITS`/`UNREPRODUCED` do not). Record with
 `${CLAUDE_PLUGIN_ROOT}/bin/gate-ledger record <repo-path> <branch> <gate> <PASS|FAIL|BLOCKED> <findings> <head-sha> <model>`,
-checked with `gate-ledger check <repo-path> <branch> <head-sha>`, and listed with
-`gate-ledger show <repo-path> <branch>`; a record at a new head resets the others.
+carry with `gate-ledger carry <repo-path> <branch> <old-head> <new-head> --repo-dir <repo-path>`,
+check with `gate-ledger check <repo-path> <branch> <head-sha>`, show with
+`gate-ledger show <repo-path> <branch>`; direct record at a new head resets others.
 
 ## Commits
 
-No AI-attribution strings in commit messages or change bodies; a hook rejects them. Small, logically
-grouped commits on the branch; the merge keeps them under one merge commit. The version bump follows
-the semver policy in the harness (major zero: breaking or feature → minor, otherwise patch). This
-process bumps per change: the bump is made once, in the final rebase before the merge. A repository
-that batches releases says so in its process file's Version bump rule or its own rules and follows
+No AI-attribution strings in commits or change bodies (hook-enforced). Small, logical commits
+(merged under one merge commit). Bump version per change in the final rebase per harness semver
+(major zero: breaking/feature → minor, else patch); batching repos follow
 `${CLAUDE_PLUGIN_ROOT}/context/tpm/releases.md`.
 
 ## Forbidden

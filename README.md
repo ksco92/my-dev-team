@@ -5,7 +5,7 @@
 **Multi-harness AI development workflow: TPM orchestration, tiered implementers, five review gates,
 and stack guides; tracker, host, and workspace commands read from DEV_PROCESS.md**
 
-Status (December 2026): active development (v0.35.0); supports Claude Code, Antigravity, Pi, and
+Status (December 2026): active development (v0.36.0); supports Claude Code, Antigravity, Pi, and
 Codex.
 
 ## Contents
@@ -175,14 +175,14 @@ Lookup order (first match wins):
 
 The optional `## Models` section inherits independently at section level.
 
-- Contract and template:
-  [`plugins/dev-team/context/dev-process-contract.md`](plugins/dev-team/context/dev-process-contract.md),
-  [`plugins/dev-team/templates/DEV_PROCESS.md`](plugins/dev-team/templates/DEV_PROCESS.md)
-- Examples: [`docs/examples/DEV_PROCESS.github.md`](docs/examples/DEV_PROCESS.github.md),
-  [`docs/examples/DEV_PROCESS.asana.md`](docs/examples/DEV_PROCESS.asana.md),
-  [`docs/examples/models-routing-examples.md`](docs/examples/models-routing-examples.md)
-- CLI helper: `plugins/dev-team/bin/dev-process` (`path`, `show`, `get`, `profile`, `gates`,
-  `models`, `models-path`, `model <harness> <role>`).
+- Contract & template:
+  [`dev-process-contract.md`](plugins/dev-team/context/dev-process-contract.md),
+  [`DEV_PROCESS.md`](plugins/dev-team/templates/DEV_PROCESS.md)
+- Examples: [`DEV_PROCESS.github.md`](docs/examples/DEV_PROCESS.github.md),
+  [`DEV_PROCESS.asana.md`](docs/examples/DEV_PROCESS.asana.md),
+  [`models-routing-examples.md`](docs/examples/models-routing-examples.md)
+- CLI: `plugins/dev-team/bin/dev-process` (`path`, `show`, `get`, `profile`, `gates`, `models`,
+  `models-path`, `model <harness> <role>`).
 
 Optional `profile:` frontmatter sets repository maturity (default `shipped`; explicit owner edit):
 
@@ -190,12 +190,14 @@ Optional `profile:` frontmatter sets repository maturity (default `shipped`; exp
 | --------- | -------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------- | -------------------------------------------------------------------- |
 | `spike`   | None (`NONE`; ledger skipped on `main`/`master`, push and CI guards stay active) | None                                       | Live verification + format/typecheck  | Real users, persisted state, or deployed infrastructure → `mvp`      |
 | `mvp`     | `pr-reviewer`, `security-review`                                                 | Critical, Major, and security; Minor noted | 80% coverage on new code, no mutation | Public/OSS release, external API consumers, or stability → `shipped` |
-| `shipped` | All five gates                                                                   | Every finding blocks, nits included        | 95%+ coverage standard                | Default maturity stage                                               |
+| `shipped` | All five gates                                                                   | Blocking findings block; `NITS` excluded   | 95%+ coverage standard                | Default maturity stage                                               |
 
 Precedence: `GATE_LEDGER_GATES` > `gates:` > `profile:` (`merge-gate.sh` reads committed
 `main`/`master`, else user-tier, else `shipped`; invalid/empty exits `2`;
 [contract](plugins/dev-team/context/dev-process-contract.md#lifecycle-profiles),
-[reference](docs/reference/hooks-and-ledger.md#gate_ledger_gates-gates-and-profile-precedence)):
+[reference](docs/reference/hooks-and-ledger.md#gate_ledger_gates-gates-and-profile-precedence));
+optional `doc_paths:` narrows `carry` `PURE_DOCS`
+([carry rules](docs/reference/hooks-and-ledger.md#path-aware-verdict-carry)):
 
 ```yaml
 ---
@@ -208,16 +210,17 @@ gates: pr-reviewer, code-health, security-review
 ---
 ```
 
-Under `## Models`, map the eight canonical roles (`orchestrator`, `trivial`, `low`, `medium`,
-`high`, `standard-gates`, `top-gates`, `cold-reader`) per harness (`### claude-code`,
-`### antigravity`, `### pi`, `### codex`) to `Model`, optional `Effort`, and optional `Backend`; see
-[`docs/examples/models-routing-examples.md`](docs/examples/models-routing-examples.md). An optional
-`## Experiment` section enables `experiment/<topic>` branches that skip tickets, gates, and CI until
-merged back through every gate; omitting it or writing `Not allowed.` keeps it off.
+Under `## Models`, map the eight canonical roles per harness (`claude-code`, `antigravity`, `pi`,
+`codex`) to `Model`, optional `Effort`, and `Backend`
+([examples](docs/examples/models-routing-examples.md)). An optional `## Experiment` section enables
+`experiment/<topic>` branches skipping tickets, gates, and CI until merged back through every gate.
 
 ## Review gates and preflight checks
 
-All five gates run on each PR head by default; any finding at any severity blocks merge:
+All five gates run by default (`shipped`); blocking findings block merge while `UNREPRODUCED` and
+`NITS` do not ([baseline](plugins/dev-team/context/reviewer-baseline.md)); `gate-ledger carry`
+advances clean `PASS`/`0` verdicts fail-closed
+([reference](docs/reference/hooks-and-ledger.md#path-aware-verdict-carry)):
 
 | Gate              | Agent                                                                            | Focus                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ----------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -230,11 +233,9 @@ All five gates run on each PR head by default; any finding at any severity block
 Detailed references:
 
 - [`docs/reference/preflight-rules.md`](docs/reference/preflight-rules.md): all 26 `preflight-scan`
-  rules (`AI001`–`AI011`, `CH001`–`CH008`, `DOC001`–`DOC007`), CLI flags, denylist, and `ponytail:`
-  simplification comments (`# ponytail: <simplification>, <upgrade trigger>`).
-- [`docs/reference/hooks-and-ledger.md`](docs/reference/hooks-and-ledger.md): `verdict-guard.sh` and
-  Pi `verdictValid` failure-mode matrix, `gate-ledger` CLI, history/stats, `GATE_LEDGER_GATES`, and
-  `.bypass` mechanics.
+  rules (`AI001`–`AI011`, `CH001`–`CH008`, `DOC001`–`DOC007`), CLI flags, denylist, and `ponytail:`.
+- [`docs/reference/hooks-and-ledger.md`](docs/reference/hooks-and-ledger.md): `verdict-guard.sh`,
+  blocking findings vs. `NITS`, `gate-ledger` CLI/`carry` matrix, stats, precedence, and `.bypass`.
 
 ## Contributing
 

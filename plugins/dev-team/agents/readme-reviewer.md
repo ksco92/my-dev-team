@@ -31,7 +31,10 @@ End your final message with the skill's findings, preceded by:
 GATE: readme-writer
 VERDICT: PASS | FAIL | BLOCKED
 HEAD: <full sha reviewed>
-FINDINGS: <count, all severities>
+FINDINGS: <count, all blocking severities>
 ```
 
-PASS means zero findings at any severity.
+PASS means zero blocking findings (`FINDINGS: 0`). Put purely subjective phrasing polish under an
+optional `## NITS (not counted in FINDINGS)` heading after `## UNREPRODUCED`; never downgrade false
+or drifted claims, broken links, missing required sections/badges, manifest mismatches, or
+quoted-rule violations to `NITS` (see `${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md`).

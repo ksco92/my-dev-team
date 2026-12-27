@@ -150,14 +150,17 @@ Bands: 0–2 clean · 3–5 INFO · 6–9 HIGH · 10+ CRITICAL.
 
 ## UNREPRODUCED (not counted in FINDINGS)
 - `<file>:<line>` — <the added code it asks for> — <the path you could not show>
+
+## NITS (optional, non-blocking, not counted in FINDINGS)
+- `<file>:<line>` — <subjective polish; never downgrade objective AI-tells, license/manifest defects, `preflight-scan` faults, or quoted-rule violations>
 ```
 
-What goes under `UNREPRODUCED` is defined in `${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md`,
-"Findings that ask for added code".
+What goes under `UNREPRODUCED` and `NITS` (including the strict non-downgrade boundary) is defined
+in `${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md`.
 
 Verdicts:
 
-- **PASS** = zero BLOCKERS, zero CRITICAL, composite score < 6 (in gate mode, zero findings at any
-  severity).
+- **PASS** = zero BLOCKERS, zero CRITICAL, composite score < 6 (in gate mode, zero blocking findings
+  at any severity).
 - **PASS WITH CONCERNS** = zero BLOCKERS, ≤ 5 CRITICAL, or score 6–9 (maps to FAIL in gate mode).
 - **FAIL** = any BLOCKER, > 5 CRITICAL, or score ≥ 10.

@@ -7,7 +7,8 @@ description: Writes AND reviews project READMEs for correctness (anti-drift), st
 
 Two modes. **WRITE** creates or updates a README. **REVIEW** is a standing review gate (the 5th,
 alongside pr-reviewer / code-health / oss-reviewer / security-review): findings-only, never modifies
-the repo, every finding blocks per the owner's nits-block policy.
+the repo, every blocking finding blocks (`UNREPRODUCED` and subjective `NITS` do not; see
+`${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md`).
 
 Everything here is grounded in adversarially-verified research (GitHub official docs, the Standard
 README spec, GitHub's Open Source Survey, CSCW/EMSE empirical studies, LLM-docs preprints) plus the
@@ -187,15 +188,19 @@ support is absent. Therefore:
 
 ## 7. REVIEW mode procedure (the gate)
 
-Findings-only report, file:line, severity (BLOCKER/HIGH/MEDIUM/LOW/NIT), followed by this section:
+Findings-only report, file:line, severity (BLOCKER/HIGH/MEDIUM/LOW), followed by these sections
+(omit `NITS` when empty):
 
 ```markdown
 ## UNREPRODUCED (not counted in FINDINGS)
 - `<file>:<line>` — <the added code it asks for> — <the path you could not show>
+
+## NITS (optional, non-blocking, not counted in FINDINGS)
+- `<file>:<line>` — <subjective phrasing polish; never downgrade false/drifted claims, broken links, or rule violations>
 ```
 
-What goes under `UNREPRODUCED` is defined in `${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md`,
-"Findings that ask for added code".
+What goes under `UNREPRODUCED` and `NITS` (including the strict non-downgrade boundary) is defined
+in `${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md`.
 
 Never modify the repo. On a PR, scope = the README(s) + every PR change that touches behavior any
 README describes. **Fast-skip:** when a PR diff touches no README, no public API/CLI/config/behavior

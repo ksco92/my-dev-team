@@ -130,18 +130,17 @@ Not allowed.
 ## Gates and ledger
 
 All five gates run on every change: `pr-reviewer`, `code-health`, `oss-reviewer`, `security-review`,
-`readme-writer`. Every finding at any severity blocks; nits included. Verdicts are recorded with
+`readme-writer`; blocking findings block (`NITS`/`UNREPRODUCED` do not). Record with
 `gate-ledger record <owner/repo> <pr> <gate> <PASS|FAIL|BLOCKED> <findings> <head-sha> <model>`,
-checked with `gate-ledger check <owner/repo> <pr> <head-sha>`, and listed with
-`gate-ledger show <owner/repo> <pr>`; a record at a new head resets the others.
+carry with `gate-ledger carry <owner/repo> <pr> <old-head> <new-head> --repo-dir <dir>`, check with
+`gate-ledger check <owner/repo> <pr> <head-sha>`, show with `gate-ledger show <owner/repo> <pr>`; a
+direct record at a new head resets others.
 
 ## Commits
 
-No AI-attribution strings in commit messages or change bodies; a hook rejects them. Small, logically
-grouped commits on the branch; the merge squashes them. The version bump follows the semver policy
-in the harness. This process bumps per change, once, in the final rebase; a repository that batches
-says so in its process file's Version bump rule or its own rules and follows the harness's
-`context/tpm/releases.md`.
+No AI-attribution strings in commits or PR bodies (hook-enforced). Small, grouped commits (squashed
+on merge). Bump version once per change in the final rebase per harness semver; batching repos
+follow `context/tpm/releases.md`.
 
 ## Forbidden
 

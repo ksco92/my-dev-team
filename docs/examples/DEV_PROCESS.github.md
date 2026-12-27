@@ -124,10 +124,13 @@ Change request body template:
 ## Gates and ledger
 
 All five gates run on every change: `pr-reviewer`, `code-health`, `oss-reviewer`, `security-review`,
-`readme-writer`. Every finding at any severity blocks; nits included. Verdicts are recorded with
+`readme-writer`. Every blocking finding at any severity blocks (`NITS` and `UNREPRODUCED` do not).
+Verdicts are recorded with
 `gate-ledger record <owner/repo> <pr> <gate> <PASS|FAIL|BLOCKED> <findings> <head-sha> <model>`,
-checked with `gate-ledger check <owner/repo> <pr> <head-sha>`, and listed with
-`gate-ledger show <owner/repo> <pr>`; a record at a new head resets the others.
+carried across fix commits or rebases with
+`gate-ledger carry <owner/repo> <pr> <old-head> <new-head> --repo-dir <dir>`, checked with
+`gate-ledger check <owner/repo> <pr> <head-sha>`, and listed with
+`gate-ledger show <owner/repo> <pr>`; a direct record at a new head resets the others.
 
 ## Commits
 

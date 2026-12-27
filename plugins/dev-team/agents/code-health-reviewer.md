@@ -41,7 +41,10 @@ record the verdict:
 GATE: code-health
 VERDICT: PASS | FAIL | BLOCKED
 HEAD: <full sha reviewed>
-FINDINGS: <count, all severities>
+FINDINGS: <count, all blocking severities>
 ```
 
-PASS means zero findings at any severity (nits block on this project).
+PASS means zero blocking findings (`FINDINGS: 0`). Put purely subjective polish under an optional
+`## NITS (not counted in FINDINGS)` heading after `## UNREPRODUCED`; never downgrade bloat,
+over-engineering, comment-budget, or quoted-rule violations to `NITS` (see
+`${CLAUDE_PLUGIN_ROOT}/context/reviewer-baseline.md`).

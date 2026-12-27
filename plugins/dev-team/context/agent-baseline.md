@@ -203,11 +203,13 @@ Skipped section gets a line for every `ponytail:` marker in the diff.
 
 Five gates run on your PR — `pr-reviewer` (correctness), `code-health` (code economy),
 `oss-reviewer` (quality / OSS readiness), `security-review`, and `readme-writer` (README drift). The
-TPM relays every finding back to you as a fix brief. Every finding, at any severity, is blocking —
-nits included — and the merge is refused by a hook until every gate records PASS at the PR head. Fix
-each one and push to the same branch (the push step of the Open change operation; the change already
-exists), with the Rebase operation's rule when the branch was rebased; if you believe a finding is
-wrong, say why with evidence in your reply rather than silently skipping it.
+TPM relays every blocking finding back to you as a fix brief. Every blocking finding, at any
+severity, must be fixed (`UNREPRODUCED` and subjective `NITS` do not block; see
+`reviewer-baseline.md`), and the merge is refused by a hook until every required gate records PASS
+at the PR head. Fix each one and push to the same branch (the push step of the Open change
+operation; the change already exists), with the Rebase operation's rule when the branch was rebased;
+if you believe a finding is wrong, say why with evidence in your reply rather than silently skipping
+it.
 
 ## Long-running commands
 
