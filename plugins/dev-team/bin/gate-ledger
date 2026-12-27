@@ -146,7 +146,7 @@ CONTROL_PLANE_PATTERNS = (
     "**/.github/**", "**/.dev-team/**", "**/.claude/**",
 )
 PURE_DOCS_PATTERNS = ("README.md", "CHANGELOG.md", "CONTRIBUTING.md", "docs/**/*.md")
-TESTS_ONLY_PATTERNS = ("**/tests/**", "**/test/**", "**/*_test.*", "**/*.test.*", "**/*.spec.*", "**/test_*.*")
+TESTS_ONLY_PATTERNS = ("**/tests/**/*", "**/test/**/*", "**/*_test.*", "**/*.test.*", "**/*.spec.*", "**/test_*.*")
 NON_TEST_EXCLUDED_PATTERNS = (
     "**/*.md", "**/*.rst", "**/README*", "**/CHANGELOG*", "**/CONTRIBUTING*", "**/LICENSE*",
     "**/package.json", "**/package-lock.json", "**/pnpm-lock.yaml", "**/yarn.lock",
@@ -310,7 +310,7 @@ def _evaluate_gate_carry(
     if not delta:
         return None
     classes = {_classify_change(entry, doc_patterns) for entry in delta}
-    if not classes.issubset(GATE_CARRIABLE_CLASSES.get(gate, frozenset())):
+    if not classes.issubset(GATE_CARRIABLE_CLASSES[gate]):
         return None
     if classes == {"PURE_DOCS"}:
         return "pure-docs"
@@ -570,10 +570,8 @@ cmd_carry() {
     required_csv="$(printf '%s' "$gates_out" | paste -sd, -)"
   fi
   local doc_set=0 doc_raw=""
-  if [[ -x "$BIN_DIR/dev-process" ]]; then
-    if doc_raw="$("$BIN_DIR/dev-process" get doc_paths --repo "$repo_dir" 2>/dev/null)"; then
-      doc_set=1
-    fi
+  if doc_raw="$("$BIN_DIR/dev-process" get doc_paths --repo "$repo_dir" 2>/dev/null)"; then
+    doc_set=1
   fi
   local path legacy_path=""
   path="$(ledger_path "$repo" "$id")"

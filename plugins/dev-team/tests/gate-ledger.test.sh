@@ -395,7 +395,6 @@ init_carry_repo() {
   git_c "$dir" commit -q -am "feat"
 }
 
-# 1. PURE_DOCS (README.md) carries pr-reviewer, code-health, security-review; invalidates readme-writer, oss-reviewer.
 c_docs="$TMP/carry-docs"
 init_carry_repo "$c_docs"
 h1="$(git -C "$c_docs" rev-parse HEAD)"
@@ -593,8 +592,6 @@ h2="$(git -C "$c_rmov" rev-parse HEAD)"
 check "moved-base non-identical PURE_DOCS edit invalidates all five gates" \
   "$(jq -c '.gates | keys' "$GATE_LEDGER_ROOT/carry__rebmov/1.json")" '[]'
 
-# 5. Chained carry: TESTS_ONLY then PURE_DOCS keeps security-review and invalidates readme-writer;
-#    TESTS_ONLY then CODE checks cumulative reviewed_head -> head3 and invalidates all gates.
 c_chain="$TMP/carry-chain"
 init_carry_repo "$c_chain"
 h1="$(git -C "$c_chain" rev-parse HEAD)"
@@ -628,7 +625,6 @@ h3="$(git -C "$c_bypass" rev-parse HEAD)"
 check "chained TESTS_ONLY -> CODE invalidates all gates (no transitive bypass)" \
   "$(jq -c '.gates | keys' "$GATE_LEDGER_ROOT/carry__bypass/1.json")" '[]'
 
-# 6. Optional doc_paths: narrows PURE_DOCS and cannot widen to control-plane files.
 c_dp="$TMP/carry-docpaths"
 init_carry_repo "$c_dp"
 cat >"$c_dp/DEV_PROCESS.md" <<'MD'
@@ -743,7 +739,6 @@ mv "$TMP/leg.json" "$GATE_LEDGER_ROOT/carry__legacy/1.json"
 check "legacy ledger entry without reviewed_head carries cleanly" \
   "$(jq -r '.gates["security-review"].reviewed_head' "$GATE_LEDGER_ROOT/carry__legacy/1.json")" "$h1"
 
-# 8. stats accurately reports fresh vs carried counts including legacy history lines without carried key.
 st_root="$TMP/stats-carry-root"
 mkdir -p "$st_root/st__repo"
 printf '{"repo":"st/repo","id":"1","head":"%s","gate":"pr-reviewer","verdict":"PASS","findings":0,"model":"sonnet","at":"2026-01-01T00:00:00Z"}\n' "$h1" \
@@ -858,6 +853,39 @@ h_p2="$(git -C "$c_pcarry" rev-parse HEAD)"
 "$GL" carry carry/prof 1 "$h_p1" "$h_p2" --repo-dir "$c_pcarry" >/dev/null
 check "carry preserves profile on ledger and carried history entries" \
   "$(jq -r .profile "$GATE_LEDGER_ROOT/carry__prof/1.json")|$(tail -1 "$GATE_LEDGER_ROOT/carry__prof/1.history.jsonl" | jq -r .profile)" "mvp|mvp"
+
+c_bintest="$TMP/carry-bin-test"
+init_carry_repo "$c_bintest"
+h_bt1="$(git -C "$c_bintest" rev-parse HEAD)"
+record_five_gates carry/bintest 1 "$h_bt1"
+mkdir -p "$c_bintest/bin"
+printf '#!/bin/sh\nexit 0\n' >"$c_bintest/bin/test"
+chmod +x "$c_bintest/bin/test"
+git_c "$c_bintest" add bin/test
+git_c "$c_bintest" commit -q -m "add executable bin/test"
+h_bt2="$(git -C "$c_bintest" rev-parse HEAD)"
+"$GL" carry carry/bintest 1 "$h_bt1" "$h_bt2" --repo-dir "$c_bintest" >/dev/null
+check "executable bin/test classifies as CODE_OR_CONFIG and invalidates all five gates" \
+  "$(jq -c '.gates | keys' "$GATE_LEDGER_ROOT/carry__bintest/1.json")" '[]'
+
+c_rtests="$TMP/carry-root-tests"
+mkdir -p "$c_rtests/src"
+git -C "$c_rtests" init -q -b main
+printf 'print("v1")\n' >"$c_rtests/src/app.py"
+git_c "$c_rtests" add -A
+git_c "$c_rtests" commit -q -m "base"
+git -C "$c_rtests" checkout -qb feature/carry
+printf 'print("v2")\n' >"$c_rtests/src/app.py"
+git_c "$c_rtests" commit -q -am "feat"
+h_rt1="$(git -C "$c_rtests" rev-parse HEAD)"
+record_five_gates carry/rtests 1 "$h_rt1"
+printf 'not a directory\n' >"$c_rtests/tests"
+git_c "$c_rtests" add tests
+git_c "$c_rtests" commit -q -m "add root tests file"
+h_rt2="$(git -C "$c_rtests" rev-parse HEAD)"
+"$GL" carry carry/rtests 1 "$h_rt1" "$h_rt2" --repo-dir "$c_rtests" >/dev/null
+check "root tests file classifies as CODE_OR_CONFIG and invalidates all five gates" \
+  "$(jq -c '.gates | keys' "$GATE_LEDGER_ROOT/carry__rtests/1.json")" '[]'
 
 echo "$pass passed, $fail failed"
 (( fail == 0 ))
